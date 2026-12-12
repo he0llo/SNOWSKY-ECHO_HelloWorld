@@ -32,8 +32,6 @@ USB and power code stays close to its Podium/EchoPod ancestry.
 | File | What it is |
 |---|---|
 | `HELLOWORLD.IMG` | Release image, 5,242,884 bytes, container CRC `7f1a5b07` |
-| `HELLOWORLD-3.0.0-transition-gnarlyr.img` | Same firmware, old brand `GNARLYR` — for a player still running the previous build |
-| `…-transition-frshbs / -dblsharp / -vanta.img` | Same, for the other former identifiers |
 
 The updater only accepts an image whose brand matches the running firmware's own identifier, so a
 player that still runs an older build needs the transition image first. Both kinds are verified with
