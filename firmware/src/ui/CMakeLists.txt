@@ -1,0 +1,32 @@
+add_library(echo_ui STATIC
+    brand_mark.c
+    choice_screen.c
+    confirm_screen.c
+    cover_flow.c
+    fade.c
+    footer_hints.c
+    slide.c
+    header.c
+    icons.c
+    label.c
+    list_navigation.c
+    list_view.c
+    marquee.c
+    md3.c
+    menu_screen.c
+    message_screen.c
+    navigation.c
+    placeholder_art.c
+    screen.c
+    screen_stack.c
+    status_bar.c
+    theme.c
+    toast.c
+    wire_figure.c
+    wire_motion.c
+)
+target_include_directories(echo_ui PUBLIC include)
+target_link_libraries(echo_ui
+    PUBLIC echo_core echo_gfx
+    PRIVATE echo_options echo_compact echo_lto
+)

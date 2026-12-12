@@ -1,0 +1,51 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ui/list_view.h"
+#include "ui/screen.h"
+#include "ui/theme.h"
+
+typedef struct MenuItem {
+    const char *label;
+    ScreenAction (*select)(void *context);
+    void *context;
+    const char *(*value)(const void *context);
+    bool (*shown)(const void *context);
+    const void *shown_context;
+    bool opens;
+    uint8_t icon;
+    uint8_t role;
+} MenuItem;
+
+typedef struct MenuPanel {
+    int width;
+    int min_height;
+    void (*update)(void *context, uint32_t now_ms);
+    void (*draw)(void *context, Canvas *canvas, Rect area);
+    void *context;
+    bool leading;
+} MenuPanel;
+
+typedef struct MenuConfig {
+    const char *title;
+    const MenuItem *items;
+    int item_count;
+    const Theme *theme;
+    MenuPanel panel;
+    bool detail_below;
+    bool chips;
+} MenuConfig;
+
+typedef struct MenuScreen {
+    Screen screen;
+    MenuConfig config;
+    ListModel model;
+    ListView list;
+    uint32_t now_ms;
+} MenuScreen;
+
+Screen *menu_screen_init(MenuScreen *menu, MenuConfig config);
+void menu_screen_draw(void *context, Canvas *canvas);
+ScreenAction menu_open_screen(void *screen);

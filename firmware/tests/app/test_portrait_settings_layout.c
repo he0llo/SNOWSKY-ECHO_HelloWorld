@@ -1,0 +1,790 @@
+#include <string.h>
+
+#include "button_settings.h"
+#include "check.h"
+#include "core/i18n.h"
+#include "default_theme.h"
+#include "fake_hal.h"
+#include "gfx/text.h"
+#include "hal/display.h"
+#include "settings_choose.h"
+#include "settings_screens.h"
+#include "ui/icons.h"
+#include "ui/label.h"
+
+enum {
+    ROW_ICON_BOX = 20,
+    ROW_ICON_GAP = 4
+};
+
+static Color pixels[HAL_DISPLAY_SHORT_SIDE * HAL_DISPLAY_LONG_SIDE];
+static Color expected[HAL_DISPLAY_SHORT_SIDE * 80];
+static Theme theme;
+static SettingsStore store;
+static ButtonSettings buttons;
+static int changed_count;
+
+static bool choose_setting(SettingsScreens *screens, DebugSpan title, DebugSpan option)
+{
+    SettingsChooseTarget target = {screens, &SETTINGS_CHOOSE_TABLES};
+    return settings_choose(&target, title, option);
+}
+
+static bool choose_control(DebugSpan title, DebugSpan option)
+{
+    return settings_choose_button(&BUTTON_CHOICES, &buttons, title, option);
+}
+
+static void settings_changed(void *context, Settings *next, bool defaults_restored)
+{
+    (void)defaults_restored;
+    CHECK(context == &changed_count);
+    store.settings = *next;
+    changed_count++;
+}
+
+static DebugSpan span_of(const char *text)
+{
+    return (DebugSpan){.text = text, .length = strlen(text)};
+}
+
+static int expected_row_height(void)
+{
+    return theme.metrics.row_height + font_line_height(theme.fonts.small) + 2;
+}
+
+static void open_controls(TextSize size, Orientation orientation)
+{
+    fake_hal_reset();
+    i18n_detach();
+    theme = BOARD_THEME;
+    default_theme_set_text_size(&theme, size);
+    default_theme_set_orientation(&theme, orientation);
+    theme.colors.selection_shine = 0x001F;
+    theme.colors.selection_top = 0x001F;
+    theme.colors.selection_background = 0x001F;
+    store.settings = settings_defaults();
+    for (int index = 0; index < PLAYBACK_BUTTON_COUNT; index++) {
+        store.settings.button_actions[index] = BUTTON_ACTION_HOME;
+    }
+    button_settings_init(&buttons,
+                         (ButtonSettingsConfig){.settings = &store.settings, .theme = &theme});
+    buttons.menu.screen.enter(&buttons.menu, 0);
+}
+
+static void value_rows_get_a_separate_line_in_large_portrait(void)
+{
+    open_controls(TEXT_SIZE_LARGE, ORIENTATION_PORTRAIT);
+    int rows = theme_content_area(&theme).height / expected_row_height();
+    CHECK_EQUAL(rows, buttons.menu.list.visible_rows);
+    CHECK(buttons.menu.list.visible_rows < theme_visible_rows(&theme));
+}
+
+static void compare_text(const Canvas *actual, Rect area, TextStyle style, const char *text)
+{
+    const Font *font = style.font;
+    int width = text_width(font, text);
+    CHECK(width <= area.width);
+    Canvas reference =
+        canvas_make(expected, (Rect){0, area.y, HAL_DISPLAY_SHORT_SIDE, area.height});
+    canvas_clear(&reference, theme.colors.selection_background);
+    label_draw(&reference, style, (Label){area, text});
+    for (int y = area.y; y < area.y + area.height; y++) {
+        for (int x = area.x; x < area.x + width; x++) {
+            CHECK_EQUAL(canvas_pixel_at(&reference, x, y), canvas_pixel_at(actual, x, y));
+        }
+    }
+}
+
+static void every_control_label_and_value_is_shown_whole_in_portrait(void)
+{
+    for (int size = 0; size < TEXT_SIZE_COUNT; size++) {
+        open_controls((TextSize)size, ORIENTATION_PORTRAIT);
+        MenuScreen *menu = &buttons.menu;
+        int row_height = expected_row_height();
+        for (int index = BUTTON_ROW_FIRST; index < BUTTON_ROW_SKIP; index++) {
+            list_view_select(&menu->list, index, 0);
+            menu->screen.update(menu, 0);
+            Canvas canvas = canvas_make(
+                pixels, (Rect){0, 0, theme.metrics.screen_width, theme.metrics.screen_height});
+            menu->screen.draw(menu, &canvas);
+            int y = theme.metrics.header_height + (index - menu->list.top) * row_height;
+            int icon = ROW_ICON_BOX + (theme.metrics.padding - ROW_ICON_GAP > ROW_ICON_GAP
+                                           ? theme.metrics.padding - ROW_ICON_GAP
+                                           : ROW_ICON_GAP);
+            int inset = theme.metrics.padding + icon;
+            int width = theme.metrics.screen_width - 2 * theme.metrics.padding - icon;
+            if (menu->model.count(menu) > menu->list.visible_rows) {
+                width -= theme.metrics.scrollbar_width + theme.metrics.scrollbar_inset;
+            }
+            const char *label = menu->model.label(menu, index);
+            const char *detail = menu->model.detail(menu, index);
+            compare_text(
+                &canvas, (Rect){inset, y, width, theme.metrics.row_height},
+                (TextStyle){.font = theme.fonts.title, .color = theme.colors.selection_text},
+                label);
+            compare_text(
+                &canvas,
+                (Rect){inset, y + theme.metrics.row_height + 2, width - 24,
+                       font_line_height(theme.fonts.small)},
+                (TextStyle){.font = theme.fonts.small, .color = theme.colors.text_secondary},
+                detail);
+            CHECK(index >= menu->list.top);
+            CHECK(index < menu->list.top + menu->list.visible_rows);
+        }
+    }
+}
+
+static void settings_values_use_the_same_whole_label_layout_in_large_portrait(void)
+{
+    open_controls(TEXT_SIZE_LARGE, ORIENTATION_PORTRAIT);
+    static SettingsScreens screens;
+    static Player player;
+    static Library library;
+    static PowerPolicy power;
+    static Toast toast;
+    static BluetoothLink link;
+    static BluetoothScreen bluetooth;
+    player_init(&player, &library);
+    bluetooth_screen_init(&bluetooth, &link, &theme);
+    SettingsContext context = {.store = &store,
+                               .player = &player,
+                               .power = &power,
+                               .toast = &toast,
+                               .bluetooth = &bluetooth,
+                               .theme = &theme};
+    settings_screens_init(&screens, context, &theme);
+    const MenuItem *display = &screens.groups[SETTINGS_ROOT_GROUPS + SETTINGS_GROUP_DISPLAY];
+    Screen *screen = display->select(display->context).target;
+    CHECK(screen == &screens.group_menu.screen);
+    screen->enter(screen->context, 0);
+    MenuScreen *menu = &screens.group_menu;
+    bool has_status_bar = false;
+    for (int row = 0; row < menu->model.count(menu); row++) {
+        const char *label = menu->model.label(menu, row);
+        has_status_bar |= label != NULL && strcmp(label, "Status bar") == 0;
+    }
+    CHECK(has_status_bar);
+    int index = 0;
+    while (index < menu->model.count(menu) &&
+           strcmp(menu->model.label(menu, index), i18n_text(STR_SCREEN_TIMEOUT)) != 0) {
+        index++;
+    }
+    CHECK(index < menu->model.count(menu));
+    list_view_select(&menu->list, index, 0);
+    screen->update(screen->context, 0);
+    Canvas canvas =
+        canvas_make(pixels, (Rect){0, 0, theme.metrics.screen_width, theme.metrics.screen_height});
+    screen->draw(screen->context, &canvas);
+    int height = expected_row_height();
+    int y = theme.metrics.header_height + (index - menu->list.top) * height;
+    int inset = theme.metrics.padding;
+    int width = theme.metrics.screen_width - 2 * inset - theme.metrics.scrollbar_width -
+                theme.metrics.scrollbar_inset;
+    CHECK_EQUAL(theme_content_area(&theme).height / height, menu->list.visible_rows);
+    compare_text(&canvas, (Rect){inset, y, width, theme.metrics.row_height},
+                 (TextStyle){.font = theme.fonts.title, .color = theme.colors.selection_text},
+                 i18n_text(STR_SCREEN_TIMEOUT));
+    compare_text(&canvas,
+                 (Rect){inset, y + theme.metrics.row_height + 2, width - 24,
+                        font_line_height(theme.fonts.small)},
+                 (TextStyle){.font = theme.fonts.small, .color = theme.colors.text_secondary},
+                 menu->model.detail(menu, index));
+}
+
+static void status_bar_choices_fit_every_size_and_orientation_and_save_independently(void)
+{
+    static SettingsScreens screens;
+    static Player player;
+    static Library library;
+    static PowerPolicy power;
+    static Toast toast;
+    static BluetoothLink link;
+    static BluetoothScreen bluetooth;
+    for (int orientation = 0; orientation < ORIENTATION_COUNT; orientation++) {
+        for (int size = 0; size < TEXT_SIZE_COUNT; size++) {
+            open_controls((TextSize)size, (Orientation)orientation);
+            player_init(&player, &library);
+            bluetooth_screen_init(&bluetooth, &link, &theme);
+            SettingsContext context = {.store = &store,
+                                       .player = &player,
+                                       .power = &power,
+                                       .toast = &toast,
+                                       .bluetooth = &bluetooth,
+                                       .theme = &theme};
+            settings_screens_init(&screens, context, &theme);
+            CHECK(strcmp(screens.groups[SETTINGS_ROOT_GROUPS + SETTINGS_GROUP_BUTTONS].label,
+                         i18n_text(STR_SETTINGS_BUTTONS)) == 0);
+            for (int row = 0; row < SETTINGS_STATUS_COUNT; row++) {
+                const MenuItem *item = &screens.status_items[row];
+                CHECK(text_width(theme.fonts.body, item->label) <=
+                      theme.metrics.screen_width - 2 * theme.metrics.padding);
+                CHECK(item->value(item->context) != NULL);
+                ScreenAction action = item->select(item->context);
+                bool opens = row >= 3;
+                CHECK_EQUAL(opens, item->opens);
+                CHECK_EQUAL(opens, action.target != NULL);
+            }
+            store.settings.status_items = 0xD0;
+            DebugSpan title = {i18n_text(STR_STATUS_VOLUME), 0};
+            title.length = strlen(title.text);
+            DebugSpan option = {i18n_text(STR_ON), 0};
+            option.length = strlen(option.text);
+            CHECK(choose_setting(&screens, title, option));
+            CHECK_EQUAL(0xD0 | SETTINGS_STATUS_VOLUME, store.settings.status_items);
+            title = (DebugSpan){i18n_text(STR_STATUS_LAYOUT), 0};
+            title.length = strlen(title.text);
+            option = (DebugSpan){i18n_text(STR_STATUS_COMPACT), 0};
+            option.length = strlen(option.text);
+            CHECK(choose_setting(&screens, title, option));
+            CHECK(store.settings.status_bar_compact);
+            CHECK_EQUAL(0xD0 | SETTINGS_STATUS_VOLUME, store.settings.status_items);
+            option = (DebugSpan){i18n_text(STR_STATUS_STANDARD), 0};
+            option.length = strlen(option.text);
+            CHECK(choose_setting(&screens, title, option));
+            CHECK(!store.settings.status_bar_compact);
+        }
+    }
+}
+
+static void open_default_buttons(TextSize size)
+{
+    open_controls(size, ORIENTATION_LANDSCAPE);
+    store.settings = settings_defaults();
+    buttons.menu.screen.enter(&buttons.menu, 0);
+}
+
+static void default_button_values_fit_beside_their_labels_in_landscape(void)
+{
+    for (int size = TEXT_SIZE_SMALL; size <= TEXT_SIZE_MEDIUM; size++) {
+        open_default_buttons((TextSize)size);
+        CHECK_EQUAL(LIST_LINES_ONE, buttons.menu.list.lines);
+        CHECK_EQUAL(theme_visible_rows(&theme), buttons.menu.list.visible_rows);
+    }
+}
+
+static void buttons_name_the_effective_action_and_mark_only_changed_ones_custom(void)
+{
+    static const StringId defaults[PLAYBACK_BUTTON_COUNT] = {
+        STR_BUTTON_RAISE_VOLUME,  STR_BUTTON_KEEP_RAISING,
+        STR_BUTTON_LOWER_VOLUME,  STR_BUTTON_KEEP_LOWERING,
+        STR_BUTTON_PLAY_OR_PAUSE, STR_BUTTON_NO_ACTION,
+        STR_QUICK_SETTINGS,       STR_LYRICS};
+    open_default_buttons(TEXT_SIZE_MEDIUM);
+    store.settings.button_actions[PLAYBACK_VOLUME_UP_HOLD] = BUTTON_ACTION_NEXT;
+    MenuScreen *menu = &buttons.menu;
+    CHECK_EQUAL(BUTTON_ROW_FIRST, menu->list.selected);
+    CHECK_EQUAL(LIST_ROW_SECTION, menu->model.role(menu, 0));
+    CHECK(strcmp(i18n_text(STR_NOW_PLAYING), menu->model.label(menu, 0)) == 0);
+    for (int button = 0; button < PLAYBACK_BUTTON_COUNT; button++) {
+        int row = BUTTON_ROW_FIRST + button;
+        bool custom = button == PLAYBACK_VOLUME_UP_HOLD;
+        const char *shown = custom ? "Next track \xC2\xB7 Custom" : i18n_text(defaults[button]);
+        CHECK(strcmp(shown, menu->model.detail(menu, row)) == 0);
+        CHECK(menu->model.icon(menu, row) != ICON_NONE);
+    }
+    CHECK(strcmp(i18n_text(STR_BUTTON_SKIP_TRACK), menu->model.detail(menu, BUTTON_ROW_SKIP)) == 0);
+    CHECK(strcmp(i18n_text(STR_VOLUME), menu->model.detail(menu, BUTTON_ROW_SEEK)) == 0);
+    CHECK(!menu->model.opens(menu, BUTTON_ROW_SKIP));
+    CHECK_EQUAL(LIST_ROW_SECTION, menu->model.role(menu, BUTTON_ROW_EVERY_SCREEN));
+    CHECK(strcmp(i18n_text(STR_BUTTON_SCREEN_ACTION), menu->model.detail(menu, BUTTON_ROW_LONG)) ==
+          0);
+}
+
+static void the_chord_rows_only_explain_and_sections_are_skipped(void)
+{
+    open_default_buttons(TEXT_SIZE_MEDIUM);
+    MenuScreen *menu = &buttons.menu;
+    list_view_select(&menu->list, BUTTON_ROW_SKIP, 0);
+    KeyEvent play = {.key = KEY_PLAY, .gesture = KEY_GESTURE_PRESS};
+    CHECK_EQUAL(SCREEN_ACTION_NONE, menu->screen.handle_key(menu, play, 0).type);
+    KeyEvent next = {.key = KEY_VOLUME_UP, .gesture = KEY_GESTURE_PRESS};
+    menu->screen.handle_key(menu, next, 0);
+    menu->screen.handle_key(menu, next, 0);
+    CHECK_EQUAL(BUTTON_ROW_LONG, menu->list.selected);
+}
+
+static void control_choices_validate_names_and_report_each_change(void)
+{
+    open_controls(TEXT_SIZE_MEDIUM, ORIENTATION_LANDSCAPE);
+    changed_count = 0;
+    buttons.config.changed = settings_changed;
+    buttons.config.context = &changed_count;
+
+    CHECK(choose_control(span_of(i18n_text(STR_MENU_LONG_ACTION)),
+                         span_of(i18n_text(STR_SLEEP_TIMER))));
+    CHECK_EQUAL(5, store.settings.long_press_action);
+    CHECK_EQUAL(1, changed_count);
+
+    CHECK(choose_control(span_of(i18n_text(STR_BUTTON_VOLUME_UP_TAP)),
+                         span_of(i18n_text(STR_BUTTON_HOME))));
+    CHECK_EQUAL(BUTTON_ACTION_HOME, store.settings.button_actions[PLAYBACK_VOLUME_UP_TAP]);
+    CHECK_EQUAL(2, changed_count);
+
+    CHECK(!choose_control(span_of(i18n_text(STR_MENU_LONG_ACTION)), span_of("Not an action")));
+    CHECK(!choose_control(span_of("Not a button"), span_of(i18n_text(STR_BUTTON_HOME))));
+    CHECK_EQUAL(2, changed_count);
+}
+
+static void control_menu_recovers_invalid_values_and_bounds_choice_callbacks(void)
+{
+    open_controls(TEXT_SIZE_MEDIUM, ORIENTATION_LANDSCAPE);
+    changed_count = 0;
+    buttons.config.changed = settings_changed;
+    buttons.config.context = &changed_count;
+
+    store.settings.button_actions[PLAYBACK_VOLUME_UP_TAP] = UINT8_MAX;
+    const MenuItem *volume_up = &buttons.items[BUTTON_ROW_FIRST + PLAYBACK_VOLUME_UP_TAP];
+    CHECK(strcmp(volume_up->value(volume_up->context), i18n_text(STR_BUTTON_RAISE_VOLUME)) == 0);
+    ScreenAction action = volume_up->select(volume_up->context);
+    CHECK(action.target == &buttons.choice.screen);
+    CHECK_EQUAL(UINT8_MAX, buttons.choice.config.current(buttons.choice.config.context));
+    buttons.choice.config.choose(buttons.choice.config.context, -1);
+    buttons.choice.config.choose(buttons.choice.config.context, BUTTON_ACTION_COUNT);
+    CHECK_EQUAL(0, changed_count);
+    buttons.choice.config.choose(buttons.choice.config.context, BUTTON_ACTION_NEXT);
+    CHECK_EQUAL(BUTTON_ACTION_NEXT, store.settings.button_actions[PLAYBACK_VOLUME_UP_TAP]);
+    CHECK_EQUAL(1, changed_count);
+
+    store.settings.long_press_action = UINT8_MAX;
+    const MenuItem *long_row = &buttons.items[BUTTON_ROW_LONG];
+    CHECK(strcmp(long_row->value(long_row->context), i18n_text(STR_BUTTON_SCREEN_ACTION)) == 0);
+    action = long_row->select(long_row->context);
+    CHECK(action.target == &buttons.choice.screen);
+    buttons.choice.config.choose(buttons.choice.config.context, -1);
+    buttons.choice.config.choose(buttons.choice.config.context, 6);
+    CHECK_EQUAL(1, changed_count);
+    buttons.choice.config.choose(buttons.choice.config.context, 1);
+    CHECK_EQUAL(1, store.settings.long_press_action);
+    CHECK_EQUAL(2, changed_count);
+
+    for (int index = 0; index < PLAYBACK_BUTTON_COUNT; index++) {
+        store.settings.button_actions[index] = UINT8_MAX;
+    }
+    store.settings.long_press_action = UINT8_MAX;
+    action = buttons.items[BUTTON_ROW_RESET].select(buttons.items[BUTTON_ROW_RESET].context);
+    CHECK_EQUAL(SCREEN_ACTION_NONE, action.type);
+    CHECK_EQUAL(0, store.settings.long_press_action);
+    for (int index = 0; index < PLAYBACK_BUTTON_COUNT; index++) {
+        CHECK_EQUAL(settings_default_button_action((PlaybackButton)index),
+                    store.settings.button_actions[index]);
+    }
+    CHECK_EQUAL(3, changed_count);
+}
+
+static void debug_choices_handle_dynamic_options_and_reject_unknown_text(void)
+{
+    open_controls(TEXT_SIZE_MEDIUM, ORIENTATION_LANDSCAPE);
+    static SettingsScreens screens;
+    static Player player;
+    static Library library;
+    static PowerPolicy power;
+    static Toast toast;
+    static BluetoothLink link;
+    static BluetoothScreen bluetooth;
+    player_init(&player, &library);
+    bluetooth_screen_init(&bluetooth, &link, &theme);
+    SettingsContext context = {.store = &store,
+                               .player = &player,
+                               .power = &power,
+                               .toast = &toast,
+                               .bluetooth = &bluetooth,
+                               .theme = &theme};
+    settings_screens_init(&screens, context, &theme);
+
+    CHECK(choose_setting(&screens, span_of(i18n_text(STR_BRIGHTNESS)), span_of("5")));
+    CHECK_EQUAL(SETTINGS_BRIGHTNESS_MIN + 4, store.settings.brightness);
+    uint8_t brightness = store.settings.brightness;
+    uint8_t status_items = store.settings.status_items;
+    CHECK(!choose_setting(&screens, span_of(i18n_text(STR_BRIGHTNESS)), span_of("Not a level")));
+    CHECK(
+        !choose_setting(&screens, span_of(i18n_text(STR_STATUS_VOLUME)), span_of("Not an option")));
+    CHECK(!choose_setting(&screens, span_of("Not a setting"), span_of(i18n_text(STR_ON))));
+    CHECK_EQUAL(brightness, store.settings.brightness);
+    CHECK_EQUAL(status_items, store.settings.status_items);
+}
+
+static SettingsScreens grouped;
+
+static void open_grouped(void)
+{
+    static Player player;
+    static Library library;
+    static PowerPolicy power;
+    static Toast toast;
+    static BluetoothLink link;
+    static BluetoothScreen bluetooth;
+    open_controls(TEXT_SIZE_MEDIUM, ORIENTATION_LANDSCAPE);
+    player_init(&player, &library);
+    bluetooth_screen_init(&bluetooth, &link, &theme);
+    SettingsContext context = {.store = &store,
+                               .player = &player,
+                               .power = &power,
+                               .toast = &toast,
+                               .bluetooth = &bluetooth,
+                               .theme = &theme};
+    Screen *screen = settings_screens_init(&grouped, context, &theme);
+    screen->enter(screen->context, 0);
+}
+
+static int changed_option(const SettingChoice *choice)
+{
+    SettingsContext *context = &grouped.context;
+    switch (choice->title) {
+    case STR_LANGUAGE:
+        return 1;
+    case STR_USB_MODE:
+        for (int index = 0; index < choice->option_count; index++) {
+            if (choice->options[index] == STR_PLUG_DAC) {
+                return index;
+            }
+        }
+        CHECK(false);
+        return 0;
+    case STR_BATTERY_READOUT:
+        return 2;
+    default:
+        return (choice->current(context) + 1) % choice->option_count;
+    }
+}
+
+static void settings_write_failure_keeps_regular_choices_and_side_effects_unchanged(void)
+{
+    open_grouped();
+    store = (SettingsStore){.settings = settings_defaults(), .equalizer_slot = 2};
+    SettingsContext *context = &grouped.context;
+    bool language_requested = false;
+    context->language_requested = &language_requested;
+    *context->languages = (LanguageList){.count = 2, .codes = {"en", "fr"}};
+    settings_store_restore_playback(&store, context->player, 0);
+    settings_store_apply_hardware(&store.settings);
+    CHECK(settings_store_save(&store));
+    fake_hal_fail_internal_writes(SETTINGS_STORE_PATH);
+
+    Settings previous = store.settings;
+    Player player = *context->player;
+    Theme previous_theme = theme;
+    PowerPolicy power = *context->power;
+    BatteryEstimate battery = store.battery;
+    for (int index = 0; index < SETTINGS_CHOICE_COUNT; index++) {
+        const SettingChoice *choice = &SETTINGS_CHOOSE_TABLES.choices[index];
+        if (choice->title == STR_SLEEP_TIMER) {
+            continue;
+        }
+        context->toast->visible = false;
+        choice->choose(context, changed_option(choice));
+        CHECK(context->toast->visible);
+        CHECK(strcmp(i18n_text(STR_SETTINGS_NOT_SAVED), context->toast->text) == 0);
+        CHECK(memcmp(&previous, &store.settings, sizeof previous) == 0);
+        CHECK(memcmp(&player, context->player, sizeof player) == 0);
+        CHECK(memcmp(&previous_theme, &theme, sizeof theme) == 0);
+        CHECK(memcmp(&power, context->power, sizeof power) == 0);
+        CHECK(memcmp(&battery, &store.battery, sizeof battery) == 0);
+        CHECK(!language_requested);
+        CHECK_EQUAL(2, store.equalizer_slot);
+        CHECK_EQUAL(previous.brightness, fake_hal_display_brightness());
+        CHECK_EQUAL(HAL_AUDIO_OUTPUT_AUTO, fake_hal_audio_output());
+        CHECK_EQUAL(previous.gain, fake_hal_audio_gain());
+        CHECK_EQUAL(previous.dac_filter, fake_hal_audio_filter());
+        CHECK_EQUAL(previous.volume, fake_hal_audio_volume());
+        CHECK_EQUAL(HAL_USB_MODE_STORAGE, fake_hal_usb_mode());
+        CHECK_EQUAL(0, fake_hal_usb_mode_requests());
+    }
+}
+
+static void a_failed_button_action_write_keeps_the_previous_mapping(void)
+{
+    open_grouped();
+    store = (SettingsStore){.settings = settings_defaults()};
+    CHECK(settings_store_save(&store));
+    fake_hal_fail_internal_writes(SETTINGS_BUTTONS_PATH);
+    const MenuItem *row = &grouped.buttons.items[BUTTON_ROW_FIRST + PLAYBACK_PLAY_TAP];
+    row->select(row->context);
+    ChoiceConfig *choice = &grouped.buttons.choice.config;
+    choice->choose(choice->context, BUTTON_ACTION_NEXT);
+    CHECK(strcmp(i18n_text(STR_SETTINGS_NOT_SAVED), grouped.context.toast->text) == 0);
+    CHECK_EQUAL(BUTTON_ACTION_DEFAULT, store.settings.button_actions[PLAYBACK_PLAY_TAP]);
+}
+
+static void a_failed_headset_mode_write_leaves_settings_and_hardware_unchanged(void)
+{
+    open_grouped();
+    store = (SettingsStore){.settings = settings_defaults()};
+    CHECK(settings_store_save(&store));
+    fake_hal_fail_internal_writes(SETTINGS_BUTTONS_PATH);
+    const MenuItem *row = &grouped.buttons.items[BUTTON_ROW_HEADSET_HOLD];
+    row->select(row->context);
+    CHECK(strcmp(i18n_text(STR_SETTINGS_NOT_SAVED), grouped.context.toast->text) == 0);
+    CHECK(!store.settings.headset_hold_volume);
+    CHECK(!fake_hal_headset_hold_volume());
+}
+
+static void a_failed_buttons_reset_keeps_the_mappings_and_headset_mode(const char *failing_path)
+{
+    open_grouped();
+    store = (SettingsStore){.settings = settings_defaults()};
+    store.settings.long_press_action = 4;
+    store.settings.button_actions[PLAYBACK_PLAY_TAP] = BUTTON_ACTION_NEXT;
+    store.settings.headset_hold_volume = true;
+    hal_input_set_headset_hold_volume(true);
+    CHECK(settings_store_save(&store));
+    fake_hal_fail_internal_writes(failing_path);
+
+    const MenuItem *reset = &grouped.buttons.items[BUTTON_ROW_RESET];
+    reset->select(reset->context);
+    CHECK(strcmp(i18n_text(STR_SETTINGS_NOT_SAVED), grouped.context.toast->text) == 0);
+    CHECK_EQUAL(4, store.settings.long_press_action);
+    CHECK_EQUAL(BUTTON_ACTION_NEXT, store.settings.button_actions[PLAYBACK_PLAY_TAP]);
+    CHECK(store.settings.headset_hold_volume);
+    CHECK(fake_hal_headset_hold_volume());
+    SettingsStore loaded;
+    settings_store_load(&loaded);
+    CHECK_EQUAL(4, loaded.settings.long_press_action);
+    CHECK_EQUAL(BUTTON_ACTION_NEXT, loaded.settings.button_actions[PLAYBACK_PLAY_TAP]);
+    CHECK(loaded.settings.headset_hold_volume);
+}
+
+static void a_buttons_reset_fails_cleanly_if_settings_cannot_be_saved(void)
+{
+    a_failed_buttons_reset_keeps_the_mappings_and_headset_mode(SETTINGS_STORE_PATH);
+}
+
+static void a_buttons_reset_fails_cleanly_if_mappings_cannot_be_saved(void)
+{
+    a_failed_buttons_reset_keeps_the_mappings_and_headset_mode(SETTINGS_BUTTONS_PATH);
+}
+
+static void settings_open_on_bluetooth_then_nine_groups_with_language_fourth_and_about_last(void)
+{
+    static const StringId order[SETTINGS_GROUP_COUNT] = {
+        STR_SETTINGS_SOUND,   STR_SETTINGS_PLAYBACK,      STR_SETTINGS_DISPLAY_TEXT,
+        STR_LANGUAGE,         STR_SETTINGS_POWER_BATTERY, STR_SETTINGS_CONNECTIONS,
+        STR_SETTINGS_BUTTONS, STR_SETTINGS_LIBRARY,       STR_ABOUT};
+    open_grouped();
+    MenuScreen *menu = &grouped.menu;
+    CHECK_EQUAL(SETTINGS_ROOT_COUNT, menu->model.count(menu));
+    CHECK(strcmp(i18n_text(STR_BLUETOOTH), menu->model.label(menu, SETTINGS_ROOT_BLUETOOTH)) == 0);
+    CHECK_EQUAL(ICON_BLUETOOTH, menu->model.icon(menu, SETTINGS_ROOT_BLUETOOTH));
+    for (int group = 0; group < SETTINGS_GROUP_COUNT; group++) {
+        int row = SETTINGS_ROOT_GROUPS + group;
+        CHECK(strcmp(i18n_text(order[group]), menu->model.label(menu, row)) == 0);
+        CHECK(menu->model.icon(menu, row) != ICON_NONE);
+    }
+    CHECK(grouped.languages.count <= 1);
+    int language = SETTINGS_ROOT_GROUPS + SETTINGS_GROUP_LANGUAGE;
+    CHECK_EQUAL(ICON_GLOBE, menu->model.icon(menu, language));
+    CHECK(strcmp(i18n_text(STR_LANGUAGE_NAME), menu->model.detail(menu, language)) == 0);
+    CHECK(menu->model.opens(menu, language));
+}
+
+static void settings_categories_show_only_a_submenu_chevron(void)
+{
+    static const int nested[] = {SETTINGS_HEADPHONES_ITEM, SETTINGS_CUSTOM_EQ_ITEM,
+                                 SETTINGS_PARAMETRIC_ITEM, SETTINGS_STATUS_BAR_ITEM,
+                                 SETTINGS_HOME_ITEM,       SETTINGS_HIDDEN_ITEM,
+                                 SETTINGS_RESTORE_ITEM};
+    open_grouped();
+    MenuScreen *menu = &grouped.menu;
+    for (int group = 0; group < SETTINGS_GROUP_COUNT; group++) {
+        int row = SETTINGS_ROOT_GROUPS + group;
+        if (group != SETTINGS_GROUP_LANGUAGE) {
+            CHECK(grouped.groups[row].opens);
+            CHECK(grouped.groups[row].value == NULL);
+            CHECK(menu->model.opens(menu, row));
+            CHECK(menu->model.detail(menu, row) == NULL);
+        }
+    }
+    for (size_t index = 0; index < sizeof nested / sizeof nested[0]; index++) {
+        CHECK(grouped.items[nested[index]].opens);
+        CHECK(grouped.items[nested[index]].value == NULL);
+    }
+}
+
+static int times_offered(const char *label)
+{
+    int times = 0;
+    for (int group = 0; group < SETTINGS_GROUP_COUNT; group++) {
+        const MenuItem *row = &grouped.groups[SETTINGS_ROOT_GROUPS + group];
+        ScreenAction opened =
+            row->select != NULL ? row->select(row->context) : screen_action_none();
+        if (opened.target != &grouped.group_menu.screen) {
+            times += strcmp(label, row->label) == 0 ? 1 : 0;
+            continue;
+        }
+        for (int index = 0; index < grouped.group_menu.config.item_count; index++) {
+            times += strcmp(label, grouped.group_menu.config.items[index].label) == 0 ? 1 : 0;
+        }
+    }
+    return times;
+}
+
+static void every_settings_row_is_in_exactly_one_group(void)
+{
+    static const StringId rows[] = {STR_SHUFFLE,
+                                    STR_BATTERY_TIME,
+                                    STR_REPEAT,
+                                    STR_BLUETOOTH,
+                                    STR_SLEEP_TIMER,
+                                    STR_AUTO_OFF,
+                                    STR_SCREEN_TIMEOUT,
+                                    STR_CLOCK_FORMAT,
+                                    STR_SET_CLOCK,
+                                    STR_BRIGHTNESS,
+                                    STR_COLOR,
+                                    STR_TEXT_SIZE,
+                                    STR_ORIENTATION,
+                                    STR_LANGUAGE,
+                                    STR_GAIN,
+                                    STR_DAC_FILTER,
+                                    STR_OUTPUT,
+                                    STR_EQUALIZER,
+                                    STR_CUSTOM_EQ,
+                                    STR_REPLAY_GAIN,
+                                    STR_PREVENT_CLIPPING,
+                                    STR_START_SCREEN,
+                                    STR_RESCAN_LIBRARY,
+                                    STR_HIDDEN_TRACKS,
+                                    STR_USB_MODE,
+                                    STR_THEME,
+                                    STR_STATUS_BAR,
+                                    STR_PLAYBACK_SPEED,
+                                    STR_REWIND_ON_RESUME,
+                                    STR_SAFE_START_VOLUME,
+                                    STR_TRANSITIONS,
+                                    STR_TRANSITION_LENGTH,
+                                    STR_USB_ANSWER,
+                                    STR_POWER_ON,
+                                    STR_SKIP_SILENCE,
+                                    STR_SPEECH_BOOST,
+                                    STR_CROSSFEED,
+                                    STR_HEADPHONES,
+                                    STR_BUILD_COVERS,
+                                    STR_CARD_EJECT,
+                                    STR_CARD_MOUNT,
+                                    STR_CARD_FORMAT,
+                                    STR_HOME_SCREEN,
+                                    STR_PEQ,
+                                    STR_STANDBY_ENABLED,
+                                    STR_STANDBY_TIMEOUT,
+                                    STR_STARTUP_ANIMATION,
+                                    STR_NOW_PLAYING_STYLE,
+                                    STR_BACKUPS,
+                                    STR_SETTINGS_BUTTONS,
+                                    STR_ABOUT};
+    open_grouped();
+    for (size_t index = 0; index < sizeof rows / sizeof rows[0]; index++) {
+        int expected = rows[index] == STR_BLUETOOTH ? 2 : 1;
+        CHECK_EQUAL(expected, times_offered(i18n_text(rows[index])));
+    }
+    int listed = 1;
+    for (int group = 0; group < SETTINGS_GROUP_COUNT; group++) {
+        const MenuItem *row = &grouped.groups[SETTINGS_ROOT_GROUPS + group];
+        ScreenAction opened =
+            row->select != NULL ? row->select(row->context) : screen_action_none();
+        listed +=
+            opened.target == &grouped.group_menu.screen ? grouped.group_menu.config.item_count : 1;
+    }
+    CHECK_EQUAL((int)(sizeof rows / sizeof rows[0]), listed);
+}
+
+static void dependent_settings_appear_only_when_their_feature_is_enabled(void)
+{
+    open_grouped();
+    const MenuItem *accent = &grouped.items[SETTINGS_ACCENT_ITEM];
+    const MenuItem *clipping = &grouped.items[SETTINGS_CLIPPING_ITEM];
+    const MenuItem *timeout = &grouped.items[SETTINGS_STANDBY_TIMEOUT_ITEM];
+    CHECK(!accent->shown(accent->shown_context));
+    CHECK(!clipping->shown(clipping->shown_context));
+    CHECK(!timeout->shown(timeout->shown_context));
+    store.settings.appearance = APPEARANCE_GRAPHITE;
+    theme.appearance = APPEARANCE_GRAPHITE;
+    store.settings.replay_gain_mode = REPLAY_GAIN_TRACK;
+    store.settings.standby_enabled = true;
+    CHECK(accent->shown(accent->shown_context));
+    CHECK(clipping->shown(clipping->shown_context));
+    CHECK(timeout->shown(timeout->shown_context));
+    CHECK(!clipping->opens);
+    CHECK(store.settings.prevent_clipping);
+    CHECK_EQUAL(SCREEN_ACTION_NONE, clipping->select(clipping->context).type);
+    CHECK(!store.settings.prevent_clipping);
+}
+
+static void resetting_buttons_persists_the_defaults_and_shows_feedback(void)
+{
+    open_grouped();
+    store.settings.button_actions[PLAYBACK_PLAY_TAP] = BUTTON_ACTION_NEXT;
+    store.settings.long_press_action = 4;
+    store.settings.headset_hold_volume = true;
+    hal_input_set_headset_hold_volume(true);
+    CHECK(settings_store_save(&store));
+    const MenuItem *reset = &grouped.buttons.items[BUTTON_ROW_RESET];
+    CHECK_EQUAL(LIST_ROW_DANGER_DIVIDED, reset->role);
+    CHECK_EQUAL(SCREEN_ACTION_NONE, reset->select(reset->context).type);
+    CHECK(strcmp(grouped.context.toast->text, i18n_text(STR_DONE)) == 0);
+    SettingsStore loaded;
+    settings_store_load(&loaded);
+    CHECK_EQUAL(BUTTON_ACTION_DEFAULT, loaded.settings.button_actions[PLAYBACK_PLAY_TAP]);
+    CHECK_EQUAL(0, loaded.settings.long_press_action);
+    CHECK(!loaded.settings.headset_hold_volume);
+    CHECK(!store.settings.headset_hold_volume);
+    CHECK(!fake_hal_headset_hold_volume());
+}
+
+static void the_headset_row_toggles_with_play_and_saves_each_mode(void)
+{
+    open_grouped();
+    const MenuItem *group = &grouped.groups[SETTINGS_ROOT_GROUPS + SETTINGS_GROUP_BUTTONS];
+    ScreenAction action = group->select(group->context);
+    CHECK_EQUAL(SCREEN_ACTION_PUSH, action.type);
+    MenuScreen *menu = &grouped.buttons.menu;
+    CHECK(action.target == &menu->screen);
+    const MenuItem *row = &grouped.buttons.items[BUTTON_ROW_HEADSET_HOLD];
+    CHECK(row->label != NULL && strcmp(row->label, "Headset Vol hold") == 0);
+    CHECK(row->value != NULL);
+    if (row->value == NULL) {
+        return;
+    }
+    CHECK(strcmp(row->value(row->context), "Skip tracks") == 0);
+    CHECK(!row->opens);
+    menu->screen.enter(menu, 0);
+    list_view_select(&menu->list, BUTTON_ROW_HEADSET_HOLD, 0);
+    const KeyEvent play = {.key = KEY_PLAY, .gesture = KEY_GESTURE_PRESS};
+    static const char *const values[] = {"Repeat volume", "Skip tracks"};
+    for (int index = 0; index < 2; index++) {
+        action = menu->screen.handle_key(menu, play, (uint32_t)index);
+        CHECK_EQUAL(SCREEN_ACTION_NONE, action.type);
+        CHECK(strcmp(row->value(row->context), values[index]) == 0);
+        CHECK_EQUAL(index == 0, fake_hal_headset_hold_volume());
+        SettingsStore loaded = {0};
+        settings_store_load(&loaded);
+        CHECK_EQUAL(index == 0, loaded.settings.headset_hold_volume);
+    }
+}
+
+int main(void)
+{
+    static const TestCase cases[] = {
+        TEST_CASE(settings_open_on_bluetooth_then_nine_groups_with_language_fourth_and_about_last),
+        TEST_CASE(settings_categories_show_only_a_submenu_chevron),
+        TEST_CASE(every_settings_row_is_in_exactly_one_group),
+        TEST_CASE(dependent_settings_appear_only_when_their_feature_is_enabled),
+        TEST_CASE(settings_write_failure_keeps_regular_choices_and_side_effects_unchanged),
+        TEST_CASE(a_failed_button_action_write_keeps_the_previous_mapping),
+        TEST_CASE(a_failed_headset_mode_write_leaves_settings_and_hardware_unchanged),
+        TEST_CASE(a_buttons_reset_fails_cleanly_if_settings_cannot_be_saved),
+        TEST_CASE(a_buttons_reset_fails_cleanly_if_mappings_cannot_be_saved),
+        TEST_CASE(resetting_buttons_persists_the_defaults_and_shows_feedback),
+        TEST_CASE(the_headset_row_toggles_with_play_and_saves_each_mode),
+        TEST_CASE(status_bar_choices_fit_every_size_and_orientation_and_save_independently),
+        TEST_CASE(value_rows_get_a_separate_line_in_large_portrait),
+        TEST_CASE(every_control_label_and_value_is_shown_whole_in_portrait),
+        TEST_CASE(default_button_values_fit_beside_their_labels_in_landscape),
+        TEST_CASE(buttons_name_the_effective_action_and_mark_only_changed_ones_custom),
+        TEST_CASE(the_chord_rows_only_explain_and_sections_are_skipped),
+        TEST_CASE(settings_values_use_the_same_whole_label_layout_in_large_portrait),
+        TEST_CASE(control_choices_validate_names_and_report_each_change),
+        TEST_CASE(control_menu_recovers_invalid_values_and_bounds_choice_callbacks),
+        TEST_CASE(debug_choices_handle_dynamic_options_and_reject_unknown_text),
+    };
+    return test_run_all(cases, TEST_CASE_COUNT(cases));
+}

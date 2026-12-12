@@ -1,0 +1,7 @@
+﻿    printf("debug row=%d,%d %dx%d\n", row.x, row.y, row.width, row.height);
+    for (int y = row.y; y < row.y + row.height; y++) {
+        for (int x = 0; x < 8; x++) {
+            printf(" %04X", canvas_pixel_at(&canvas, x, y));
+        }
+        printf("\n");
+    }

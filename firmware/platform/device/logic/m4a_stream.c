@@ -1,0 +1,118 @@
+#include "device/m4a_stream.h"
+
+#include <string.h>
+
+#include "core/bytes.h"
+
+bool m4a_stream_start(M4aStream *stream, FlacInput file, const Mp4Track *track,
+                      uint32_t first_sample)
+{
+    stream->file = file;
+    stream->track = *track;
+    stream->position = 0;
+    stream->record_done = 0;
+    stream->head_size = 0;
+    stream->body_size = 0;
+    stream->configured = false;
+    stream->ended = false;
+    return mp4_cursor_seek(&stream->cursor, file, track, first_sample);
+}
+
+static void begin_config(M4aStream *stream)
+{
+    uint32_t size = 1u + stream->track.config_size;
+    bytes_put_le32(stream->head, size);
+    stream->head[M4A_RECORD_HEADER_BYTES] = stream->track.codec;
+    memcpy(stream->head + M4A_RECORD_HEADER_BYTES + 1, stream->track.config,
+           stream->track.config_size);
+    stream->head_size = M4A_RECORD_HEADER_BYTES + size;
+    stream->body_size = 0;
+    stream->configured = true;
+}
+
+static void begin_end(M4aStream *stream)
+{
+    bytes_put_le32(stream->head, 0);
+    stream->head_size = M4A_RECORD_HEADER_BYTES;
+    stream->body_size = 0;
+    stream->ended = true;
+}
+
+static bool begin_sample(M4aStream *stream)
+{
+    uint32_t offset;
+    uint32_t size = 0;
+    while (size == 0) {
+        if (!mp4_cursor_next(&stream->cursor, stream->file, &stream->track, &offset, &size)) {
+            if (!stream->cursor.failed) {
+                begin_end(stream);
+            }
+            return !stream->cursor.failed;
+        }
+    }
+    if (offset > stream->file.size || size > stream->file.size - offset) {
+        return false;
+    }
+    bytes_put_le32(stream->head, size);
+    stream->head_size = M4A_RECORD_HEADER_BYTES;
+    stream->body_size = size;
+    stream->body_offset = offset;
+    return true;
+}
+
+static bool begin_record(M4aStream *stream)
+{
+    stream->record_done = 0;
+    if (!stream->configured) {
+        begin_config(stream);
+        return true;
+    }
+    return begin_sample(stream);
+}
+
+static uint32_t read_body(M4aStream *stream, uint32_t offset, uint8_t *out, uint32_t length)
+{
+    return stream->file.read(stream->file.context, offset, out, length) ? length : 0;
+}
+
+static uint32_t emit(M4aStream *stream, uint8_t *out, uint32_t length)
+{
+    if (stream->record_done < stream->head_size) {
+        uint32_t left = stream->head_size - stream->record_done;
+        uint32_t count = length < left ? length : left;
+        memcpy(out, stream->head + stream->record_done, count);
+        return count;
+    }
+    uint32_t into = stream->record_done - stream->head_size;
+    uint32_t left = stream->body_size - into;
+    return read_body(stream, stream->body_offset + into, out, length < left ? length : left);
+}
+
+bool m4a_stream_read(void *context, uint32_t offset, void *buffer, uint32_t length)
+{
+    M4aStream *stream = context;
+    uint8_t *out = buffer;
+    if (offset != stream->position || length > M4A_VIRTUAL_END ||
+        offset > M4A_VIRTUAL_END - length) {
+        return false;
+    }
+    while (length > 0) {
+        if (stream->ended && stream->record_done == stream->head_size) {
+            memset(out, 0, length);
+            stream->position += length;
+            return true;
+        }
+        if (stream->record_done == stream->head_size + stream->body_size && !begin_record(stream)) {
+            return false;
+        }
+        uint32_t count = emit(stream, out, length);
+        if (count == 0) {
+            return false;
+        }
+        stream->record_done += count;
+        stream->position += count;
+        out += count;
+        length -= count;
+    }
+    return true;
+}

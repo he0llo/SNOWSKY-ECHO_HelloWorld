@@ -1,0 +1,214 @@
+#include "ui/menu_screen.h"
+
+#include <stddef.h>
+
+#include "ui/header.h"
+#include "ui/list_navigation.h"
+
+static bool is_shown(const MenuItem *item)
+{
+    return item->shown == NULL || item->shown(item->shown_context);
+}
+
+static int item_count(const void *context)
+{
+    const MenuScreen *menu = context;
+    int count = 0;
+    for (int index = 0; index < menu->config.item_count; index++) {
+        count += is_shown(&menu->config.items[index]) ? 1 : 0;
+    }
+    return count;
+}
+
+static const MenuItem *shown_item(const MenuScreen *menu, int position)
+{
+    int remaining = position;
+    for (int index = 0; index < menu->config.item_count; index++) {
+        const MenuItem *item = &menu->config.items[index];
+        if (!is_shown(item)) {
+            continue;
+        }
+        if (remaining == 0) {
+            return item;
+        }
+        remaining--;
+    }
+    return &menu->config.items[menu->config.item_count - 1];
+}
+
+static const char *item_label(const void *context, int index)
+{
+    return shown_item(context, index)->label;
+}
+
+static const char *item_value(const void *context, int index)
+{
+    const MenuItem *item = shown_item(context, index);
+    return item->value != NULL ? item->value(item->context) : NULL;
+}
+
+static bool item_opens(const void *context, int index)
+{
+    return shown_item(context, index)->opens;
+}
+
+static IconId item_icon(const void *context, int index)
+{
+    return (IconId)shown_item(context, index)->icon;
+}
+
+static ListRowRole item_role(const void *context, int index)
+{
+    return (ListRowRole)shown_item(context, index)->role;
+}
+
+static bool has_icons(const MenuScreen *menu)
+{
+    for (int index = 0; index < menu->config.item_count; index++) {
+        if (menu->config.items[index].icon != ICON_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static ScreenAction select_item(void *context, int index)
+{
+    const MenuItem *item = shown_item(context, index);
+    return item->select != NULL ? item->select(item->context) : screen_action_none();
+}
+
+static bool panel_shown(const MenuScreen *menu)
+{
+    const MenuPanel *panel = &menu->config.panel;
+    return panel->width > 0 && panel->draw != NULL;
+}
+
+static bool panel_above(const MenuScreen *menu)
+{
+    return panel_shown(menu) && menu->config.panel.leading && theme_is_portrait(menu->config.theme);
+}
+
+static void measure_list(MenuScreen *menu)
+{
+    const MenuPanel *panel = &menu->config.panel;
+    int width = theme_content_area(menu->config.theme).width;
+    bool beside = panel_shown(menu) && !panel_above(menu);
+    list_view_measure(&menu->list, beside ? width - panel->width : width);
+}
+
+static ScreenAction select_and_measure(void *context, int index)
+{
+    ScreenAction action = select_item(context, index);
+    measure_list(context);
+    return action;
+}
+
+static int panel_room(const MenuScreen *menu)
+{
+    const Theme *theme = menu->config.theme;
+    if (!panel_shown(menu) || !theme_is_portrait(theme)) {
+        return theme_content_area(theme).height;
+    }
+    return menu->config.panel.min_height;
+}
+
+static void fit_list(MenuScreen *menu)
+{
+    const Theme *theme = menu->config.theme;
+    int rows = list_view_rows_in(&menu->list, theme_content_area(theme).height);
+    if (panel_shown(menu) && theme_is_portrait(theme)) {
+        int room = list_view_rows_in(&menu->list, theme_content_area(theme).height -
+                                                      panel_room(menu));
+        int count = item_count(menu);
+        rows = count < room ? count : room;
+    }
+    list_view_fit_rows(&menu->list, rows > 0 ? rows : 1);
+}
+
+static ScreenAction handle_key(void *context, KeyEvent event, uint32_t now_ms)
+{
+    MenuScreen *menu = context;
+    ListSelection selection = {.select = select_and_measure, .hold = NULL, .context = menu};
+    return list_navigation_handle(&menu->list, event, now_ms, selection);
+}
+
+static void enter(void *context, uint32_t now_ms)
+{
+    MenuScreen *menu = context;
+    menu->now_ms = now_ms;
+    measure_list(menu);
+    fit_list(menu);
+    list_view_restart_marquee(&menu->list, now_ms);
+}
+
+static void update(void *context, uint32_t now_ms)
+{
+    MenuScreen *menu = context;
+    menu->now_ms = now_ms;
+    fit_list(menu);
+    const MenuPanel *panel = &menu->config.panel;
+    if (panel->width > 0 && panel->update != NULL) {
+        panel->update(panel->context, now_ms);
+    }
+}
+
+void menu_screen_draw(void *context, Canvas *canvas)
+{
+    MenuScreen *menu = context;
+    const Theme *theme = menu->config.theme;
+    const MenuPanel *panel = &menu->config.panel;
+    Rect content = theme_content_area(theme);
+    header_draw(canvas, theme, menu->screen.untitled_header ? NULL : menu->config.title);
+    if (!panel_shown(menu)) {
+        list_view_draw(&menu->list, canvas, content, menu->now_ms);
+        return;
+    }
+    Rect list = {content.x, content.y, content.width - panel->width, content.height};
+    Rect side = {list.x + list.width, content.y, panel->width, content.height};
+    if (theme_is_portrait(theme) && panel->leading) {
+        int room = panel_room(menu);
+        side = (Rect){content.x, content.y, content.width, room};
+        list = (Rect){content.x, content.y + room, content.width, content.height - room};
+    } else if (theme_is_portrait(theme)) {
+        list = (Rect){content.x, content.y, content.width,
+                      menu->list.visible_rows * list_view_row_height(&menu->list)};
+        side = (Rect){content.x, list.y + list.height, content.width, content.height - list.height};
+    } else if (panel->leading) {
+        side = (Rect){content.x, content.y, panel->width, content.height};
+        list = (Rect){content.x + panel->width, content.y, content.width - panel->width,
+                      content.height};
+    }
+    panel->draw(panel->context, canvas, side);
+    list_view_draw(&menu->list, canvas, list, menu->now_ms);
+}
+
+Screen *menu_screen_init(MenuScreen *menu, MenuConfig config)
+{
+    *menu = (MenuScreen){.config = config};
+    menu->model = (ListModel){.context = menu,
+                              .count = item_count,
+                              .label = item_label,
+                              .detail = item_value,
+                              .opens = item_opens,
+                              .icon = has_icons(menu) ? item_icon : NULL,
+                              .detail_below = config.detail_below,
+                              .role = item_role,
+                              .wraps = true,
+                              .chips = config.chips};
+    list_view_init(&menu->list, &menu->model, config.theme, 0);
+    menu->screen = (Screen){
+        .title = config.title,
+        .context = menu,
+        .enter = enter,
+        .handle_key = handle_key,
+        .update = update,
+        .draw = menu_screen_draw,
+    };
+    return &menu->screen;
+}
+
+ScreenAction menu_open_screen(void *screen)
+{
+    return screen_action_push(screen);
+}

@@ -1,0 +1,1026 @@
+add_executable(echo_device
+    board/audio.c
+    board/audio_dsp.c
+    board/audio_effects.c
+    board/audio_process.c
+    board/bluetooth.c
+    board/clock.c
+    board/clock_switch.c
+    board/core1.c
+    board/cru.c
+    board/dac.c
+    board/dmac.c
+    board/display.c
+    board/emmc.c
+    board/extension.c
+    board/glyphs.c
+    board/gpio.c
+    board/jack.c
+    board/language.c
+    board/loader_reboot.c
+    board/high_ram.c
+    board/input.c
+    board/libc.c
+    board/loop_bench.c
+    board/internal_volume.c
+    board/main.c
+    board/mmc.c
+    board/overlay.c
+    board/panic.c
+    board/power.c
+    board/scratch.c
+    board/sd.c
+    board/start_info.c
+    board/watchdog.c
+    board/startup.c
+    board/storage.c
+    board/storage_reserve.c
+    board/system.c
+    board/trial.c
+    board/update_request.c
+    board/usb.c
+    board/usb_listen.c
+    board/usb_report.c
+    board/wall_time.c
+    board/wide_divide.c
+)
+target_sources(echo_device PRIVATE board/panel_vop.c)
+target_include_directories(echo_device PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+if(NOT ECHO_RELEASE)
+    target_sources(echo_device PRIVATE board/debug_session.c board/profiler.c)
+    set(ECHO_PROFILE_BUCKET_SHIFT 7)
+endif()
+set(ECHO_CORE1_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1.ld)
+add_executable(echo_core1
+    core1/main.c
+    core1/startup.c
+    board/libc.c
+    board/loop_bench.c
+)
+set_target_properties(echo_core1 PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1 PRIVATE board)
+target_link_libraries(echo_core1 PRIVATE echo_codec echo_device_logic echo_options)
+target_link_options(echo_core1 PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1.map
+)
+add_executable(echo_core1_mp3
+    core1/mp3_main.c
+    core1/startup.c
+    core1/no_heap.c
+    board/libc.c
+)
+set(ECHO_CORE1_MP3_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_mp3.ld)
+set_target_properties(echo_core1_mp3 PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_MP3_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_mp3 PRIVATE board)
+target_link_libraries(echo_core1_mp3 PRIVATE echo_device_logic echo_libmad echo_options gcc)
+target_link_options(echo_core1_mp3 PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_MP3_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_mp3.map
+)
+set(ECHO_CORE1_MP3_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_mp3.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_MP3_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_mp3> core1_mp3.bin
+    DEPENDS echo_core1_mp3
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_m4a
+    core1/m4a_main.c
+    core1/startup.c
+    core1/heap.c
+    board/libc.c
+)
+set(ECHO_CORE1_M4A_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_m4a.ld)
+set_target_properties(echo_core1_m4a PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_M4A_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_m4a PRIVATE board)
+target_link_libraries(echo_core1_m4a PRIVATE echo_device_logic echo_faad echo_codec echo_options gcc)
+target_link_options(echo_core1_m4a PRIVATE
+    -flto -O2
+    -T${ECHO_CORE1_M4A_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_m4a.map
+)
+set(ECHO_CORE1_M4A_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_m4a.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_M4A_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_m4a> core1_m4a.bin
+    DEPENDS echo_core1_m4a
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_vorbis
+    core1/vorbis_main.c
+    core1/startup.c
+    board/libc.c
+)
+set(ECHO_CORE1_VORBIS_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_vorbis.ld)
+set_target_properties(echo_core1_vorbis PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_VORBIS_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_vorbis PRIVATE board)
+target_link_libraries(echo_core1_vorbis PRIVATE echo_device_logic echo_tremor echo_options gcc)
+target_link_options(echo_core1_vorbis PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_VORBIS_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_vorbis.map
+)
+set(ECHO_CORE1_VORBIS_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_vorbis.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_VORBIS_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_vorbis> core1_vorbis.bin
+    DEPENDS echo_core1_vorbis
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_opus
+    core1/opus_main.c
+    core1/startup.c
+    board/libc.c
+)
+set(ECHO_CORE1_OPUS_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_opus.ld)
+set_target_properties(echo_core1_opus PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_OPUS_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_opus PRIVATE board)
+target_link_libraries(echo_core1_opus PRIVATE echo_device_logic echo_opus echo_options gcc)
+target_link_options(echo_core1_opus PRIVATE
+    -flto -O2
+    -T${ECHO_CORE1_OPUS_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_opus.map
+)
+set(ECHO_CORE1_OPUS_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_opus.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_OPUS_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_opus> core1_opus.bin
+    DEPENDS echo_core1_opus
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_dsd
+    core1/dsd_main.c
+    core1/startup.c
+    board/libc.c
+)
+set(ECHO_CORE1_DSD_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_dsd.ld)
+set_target_properties(echo_core1_dsd PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_DSD_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_dsd PRIVATE board)
+target_link_libraries(echo_core1_dsd PRIVATE echo_device_logic echo_options gcc)
+target_link_options(echo_core1_dsd PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_DSD_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_dsd.map
+)
+set(ECHO_CORE1_DSD_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_dsd.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_DSD_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_dsd> core1_dsd.bin
+    DEPENDS echo_core1_dsd
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_ape
+    core1/ape_main.c
+    core1/startup.c
+    board/libc.c
+)
+set(ECHO_CORE1_APE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_ape.ld)
+set_target_properties(echo_core1_ape PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_APE_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_ape PRIVATE board)
+target_link_libraries(echo_core1_ape PRIVATE echo_device_logic echo_options gcc)
+target_link_options(echo_core1_ape PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_APE_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_ape.map
+)
+set(ECHO_CORE1_APE_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_ape.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_APE_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_ape> core1_ape.bin
+    DEPENDS echo_core1_ape
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+add_executable(echo_core1_wma
+    core1/wma_main.c
+    core1/startup.c
+    board/libc.c
+)
+set(ECHO_CORE1_WMA_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/core1/core1_wma.ld)
+set_target_properties(echo_core1_wma PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_CORE1_WMA_LINKER_SCRIPT}
+)
+target_include_directories(echo_core1_wma PRIVATE board)
+target_link_libraries(echo_core1_wma PRIVATE echo_device_logic echo_wma echo_options gcc)
+target_link_options(echo_core1_wma PRIVATE
+    -fno-lto
+    -T${ECHO_CORE1_WMA_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_core1_wma.map
+)
+set(ECHO_CORE1_WMA_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1_wma.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_WMA_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1_wma> core1_wma.bin
+    DEPENDS echo_core1_wma
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+set(ECHO_CORE1_BINARY ${CMAKE_CURRENT_BINARY_DIR}/core1.bin)
+add_custom_command(
+    OUTPUT ${ECHO_CORE1_BINARY}
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:echo_core1> core1.bin
+    DEPENDS echo_core1
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    VERBATIM
+)
+
+set(ECHO_OVERLAY_IMPORTS
+    hal_bluetooth_status
+    app_standby
+    app_release_audio
+    COVER_CACHE_PATH
+    LIBRARY_SCRATCH_PATH
+    LIBRARY_STORE_PATH
+    MUSIC_CHECK_PATH
+    RESCAN_TIMES_PATH
+    hal_clock_wall
+    hal_system_extension_code
+    app_dac_settings
+    USB_AUDIO_RATES
+    app_remember_dac
+    app_show_notice
+    app_show_usb_area
+    app_show_usb_status
+    app_theme
+    charge_screen_text
+    charge_screen_usb_title
+    brand_mark_draw
+    canvas_fill_rect
+    canvas_outline_rect
+    canvas_fill_gradient
+    canvas_clipped
+    font_find_glyph
+    font_pack_hold
+    fat_reserve
+    hal_file_grow
+    hal_file_reserve
+    footer_hints_height
+    footer_hints_draw
+    label_draw
+    label_draw_serviced
+    label_draw_wrapped
+    label_draw_wrapped_serviced
+    label_centered_area
+    label_wrap_count
+    text_width
+    text_digit_width
+    status_bar_draw
+    text_draw_glyph_scaled
+    utf8_next
+    app_usb_battery_changed
+    board_audio_set_attenuation
+    board_audio_set_stream_service
+    board_audio_stream_buffer
+    board_audio_stream_close
+    board_audio_stream_consumed
+    board_audio_stream_open
+    board_audio_stream_pause
+    board_audio_stream_play
+    board_audio_stream_ring
+    board_audio_volume_level
+    board_display_service
+    board_wait_for_key
+    board_wait_for_power_hold
+    board_wall_time_set
+    usb_activity_start
+    usb_activity_follow
+    usb_activity_now
+    usb_activity_quiet
+    usb_activity_written_kib
+    usb_fallback_start
+    usb_fallback_enumerated
+    usb_fallback_due
+    usb_forced_connected
+    emmc_read
+    emmc_start
+    emmc_volume_read
+    emmc_volume_write
+    emmc_write
+    EMMC_HOST
+    mmc_command
+    mmc_set_clock
+    SD_MMC_HOST
+    sd_card_info
+    sd_card_ready
+    hal_audio_service
+    hal_audio_headphones
+    headphone_audio_limit
+    headphone_audio_follow_gain
+    headphone_audio_defaults
+    headphone_audio_sample
+    hal_audio_set_volume
+    hal_clock_milliseconds
+    hal_clock_microseconds
+    hal_dir_close
+    hal_dir_open
+    drive_path_internal
+    hal_file_combined
+    music_check_read_at
+    music_check_put_version
+    storage_listing_begin
+    fat_collect_long_name
+    fat_entry_file
+    fat_long_name_applies
+    fat_next_utf16
+    fat_read_entry
+    fat_short_name_text
+    fat_trimmed_length
+    exfat_file_from_set
+    exfat_read_names
+    exfat_read_set
+    hal_file_close
+    hal_file_open
+    hal_file_read
+    hal_file_write
+    hal_file_write_at
+    hal_file_write_open
+    hal_system_borrow_listing
+    hal_system_borrow_scratch
+    hal_system_keep_alive
+    hal_input_next_transition
+    hal_input_waiting
+    hal_power_cable
+    hal_power_battery
+    hal_power_usb_host
+    hal_power_off
+    i18n_format
+    i18n_format_counts
+    i18n_format_text
+    i18n_text
+    image_crc_update
+    internal_volume_remount
+    sd_eject
+    sd_read
+    sd_sector_count
+    sd_start
+    sd_start_log
+    sd_write
+    usb_connect
+    usb_flush_fifos
+    usb_power_down
+    usb_report_append_hex
+    usb_session_stop_listening
+    usb_silence_audio
+    usb_vbus_present
+    canvas_blend_pixel
+    color_between
+    font_line_height
+    hal_audio_jack
+    hal_audio_set_gain
+    hal_audio_set_output
+    hal_audio_stats
+    hal_system_request_usb_mode
+    label_draw_paragraph
+    list_view_draw
+    list_view_fit_rows
+    list_view_init
+    list_view_move
+    rect_is_empty
+    theme_is_portrait
+    app_headphone_profiles
+    hal_audio_set_headphones
+    string_builder_append
+    string_builder_append_char
+    string_builder_append_unsigned
+    string_builder_make
+)
+if(NOT ECHO_RELEASE)
+    list(APPEND ECHO_OVERLAY_IMPORTS
+        app_battery_estimate
+        app_debug_frame_sources
+        draw_profile_average_us
+        frame_stats_average_us
+        board_battery_gauge
+        board_debug_audio
+        board_dac_diagnostics
+        dac_path_is_up
+        board_debug_battery
+        board_debug_grf
+        board_debug_read_grf
+        board_debug_interrupted_line
+        board_debug_loop
+        board_debug_usb_forced
+        board_debug_history
+        board_debug_usb_is_powered
+        board_debug_usb_kept_on
+        board_idle_microseconds
+        board_power_charge_pin
+        board_power_display
+        board_pc_profile
+        board_profile_held
+        board_profile_wait
+        board_restart
+        debug_loop_event
+        debug_loop_log
+        debug_loop_refusals
+        debug_loop_boot_times
+        debug_runner
+        debug_runner_note_state
+        debug_runner_script
+        hal_internal_file_read
+        hal_internal_file_reserve
+        hal_internal_file_write
+        hal_internal_file_write_at
+        hal_system_clock_mhz
+        hal_system_core1_load
+        hal_system_idle_microseconds
+        hal_system_restart_pending
+        board_start_info
+        hal_system_version
+    )
+    if(ECHO_USB_SCREEN_CAPTURES)
+        list(APPEND ECHO_OVERLAY_IMPORTS strip_renderer_render)
+    endif()
+endif()
+set(ECHO_DEVICE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/board/echo_device.ld)
+set_target_properties(echo_device PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS ${ECHO_DEVICE_LINKER_SCRIPT}
+)
+set_source_files_properties(board/libc.c board/startup.c board/wide_divide.c PROPERTIES
+    COMPILE_OPTIONS "-fno-builtin;-fno-tree-loop-distribute-patterns;-fno-lto"
+)
+if(CMAKE_CROSSCOMPILING)
+    set_property(SOURCE board/libc.c APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,echo_device>:-Os>")
+    set_source_files_properties(
+        board/audio.c
+        board/audio_dsp.c
+        board/audio_effects.c
+        board/audio_process.c
+        board/bluetooth.c
+        board/clock.c
+        board/clock_switch.c
+        board/cru.c
+        board/core1.c
+        board/dac.c
+        board/display.c
+        board/dmac.c
+        board/emmc.c
+        board/sd.c
+        board/storage.c
+        board/storage_reserve.c
+        board/usb.c
+        board/debug_battery_trace.c
+        board/debug_poke.c
+        board/debug_report_file.c
+        board/debug_rtc.c
+        board/debug_rtc_calls.c
+        board/debug_script_file.c
+        board/debug_session.c
+        board/debug_usb_power.c
+        board/extension.c
+        board/glyphs.c
+        board/gpio.c
+        board/high_ram.c
+        board/input.c
+        board/internal_volume.c
+        board/jack.c
+        board/language.c
+        board/language_descriptor.c
+        board/loader_reboot.c
+        board/loop_bench.c
+        board/main.c
+        board/mmc.c
+        board/overlay.c
+        board/panel_vop.c
+        board/panic.c
+        board/power.c
+        board/profiler.c
+        board/scratch.c
+        board/start_info.c
+        board/system.c
+        board/trial.c
+        board/update.c
+        board/update_request.c
+        board/wall_time.c
+        board/watchdog.c
+        logic/rtc_registers.c
+        board/usb_dac_session.c
+        board/usb_listen.c
+        board/usb_report.c
+        board/usb_session.c
+        ${PROJECT_SOURCE_DIR}/src/app/debug_loop.c
+        ${PROJECT_SOURCE_DIR}/src/app/library_rescan_job.c
+        ${PROJECT_SOURCE_DIR}/src/app/hidden_scan.c
+        ${PROJECT_SOURCE_DIR}/src/app/scan_guard.c
+        ${PROJECT_SOURCE_DIR}/src/app/missing_fonts.c
+        ${PROJECT_SOURCE_DIR}/src/app/missing_fonts_record.c
+        PROPERTIES COMPILE_OPTIONS -Os
+    )
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/logic/debug_report.c
+        TARGET_DIRECTORY echo_device_logic
+        PROPERTIES COMPILE_OPTIONS "-Os;-fno-reorder-blocks")
+    set_source_files_properties(
+        logic/usb_audio_descriptors.c
+        logic/usb_audio_hid.c
+        TARGET_DIRECTORY echo_device_logic
+        PROPERTIES COMPILE_OPTIONS -Os
+    )
+endif()
+target_link_libraries(echo_device PRIVATE echo_app echo_device_logic echo_options echo_lto)
+list(TRANSFORM ECHO_OVERLAY_IMPORTS PREPEND "--require-defined=" OUTPUT_VARIABLE
+    ECHO_OVERLAY_IMPORT_OPTIONS)
+set(ECHO_OVERLAY_IMPORT_OPTION_FILE ${CMAKE_CURRENT_BINARY_DIR}/overlay_import_options.rsp)
+file(GENERATE OUTPUT ${ECHO_OVERLAY_IMPORT_OPTION_FILE}
+    CONTENT "$<JOIN:${ECHO_OVERLAY_IMPORT_OPTIONS},\n>\n")
+if(NOT ECHO_RELEASE)
+    target_link_options(echo_device PRIVATE
+        -Wl,--defsym=device_profile_bucket_shift=${ECHO_PROFILE_BUCKET_SHIFT})
+endif()
+target_link_options(echo_device PRIVATE
+    -Os -flto -flto-partition=one
+    -Wl,@${ECHO_OVERLAY_IMPORT_OPTION_FILE}
+    -T${ECHO_DEVICE_LINKER_SCRIPT}
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_device.map
+)
+set_property(TARGET echo_device APPEND PROPERTY LINK_DEPENDS ${ECHO_OVERLAY_IMPORT_OPTION_FILE})
+
+set(ECHO_OVERLAY_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/rescan_overlay.ld)
+add_executable(echo_rescan_overlay
+    overlay/rescan_overlay.c
+    ${PROJECT_SOURCE_DIR}/src/app/library_rescan_job.c
+    ${PROJECT_SOURCE_DIR}/src/app/hidden_scan.c
+    ${PROJECT_SOURCE_DIR}/src/app/scan_guard.c
+    ${PROJECT_SOURCE_DIR}/src/app/missing_fonts.c
+    ${PROJECT_SOURCE_DIR}/src/app/missing_fonts_record.c
+    board/storage_list.c
+    logic/fat_list.c
+    logic/exfat_list.c
+    logic/fat_utf8.c
+)
+target_include_directories(echo_rescan_overlay PRIVATE
+    board
+    logic
+    ${PROJECT_SOURCE_DIR}/src/app
+    $<TARGET_PROPERTY:echo_device_logic,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:echo_app,INTERFACE_INCLUDE_DIRECTORIES>
+)
+set_target_properties(echo_rescan_overlay PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS "${ECHO_OVERLAY_LINKER_SCRIPT};$<TARGET_FILE:echo_device>"
+)
+add_dependencies(echo_rescan_overlay echo_device)
+target_link_libraries(echo_rescan_overlay PRIVATE echo_library_scan echo_options gcc)
+target_link_options(echo_rescan_overlay PRIVATE
+    -fno-lto
+    -T${ECHO_OVERLAY_LINKER_SCRIPT}
+    -Wl,--just-symbols=$<TARGET_FILE:echo_device>
+    -Wl,--allow-multiple-definition
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_rescan_overlay.map
+)
+
+set(ECHO_USB_OVERLAY_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/usb_overlay.ld)
+add_executable(echo_usb_overlay
+    overlay/usb_overlay.c
+    ${PROJECT_SOURCE_DIR}/src/app/extra_font_usb.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/charge_level_text.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_meter.c
+    ${PROJECT_SOURCE_DIR}/src/app/home_art_backdrop.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_dac_menu.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_dac.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_stats.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_traffic.c
+    ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_terrain.c
+    ${PROJECT_SOURCE_DIR}/src/gfx/text_style.c
+    ${PROJECT_SOURCE_DIR}/src/gfx/wireframe.c
+    ${PROJECT_SOURCE_DIR}/src/core/headphone_audio_switch.c
+    ${PROJECT_SOURCE_DIR}/src/app/headphone_parameters.c
+    ${PROJECT_SOURCE_DIR}/src/settings/headphone_profile.c
+    board/update.c
+    board/trial_module.c
+    board/trial_record.c
+    logic/slot_copy.c
+    logic/updater_install.c
+    board/usb_dac_session.c
+    board/time_file_take.c
+    board/usb_figure.c
+    logic/fat_delete.c
+    board/usb_card.c
+    board/fifo_words.c
+    board/usb_port.c
+    board/usb_session.c
+)
+set_source_files_properties(board/usb_card.c board/usb_port.c
+    ${PROJECT_SOURCE_DIR}/src/gfx/text_style.c PROPERTIES COMPILE_OPTIONS -Os)
+if(NOT ECHO_RELEASE)
+    target_sources(echo_usb_overlay PRIVATE board/debug_report_file.c board/debug_script_file.c
+        board/profiler_prepare.c
+        board/debug_report_reads.c
+        logic/rtc_registers.c
+        ${PROJECT_SOURCE_DIR}/src/app/debug_frames.c
+        ${PROJECT_SOURCE_DIR}/src/app/debug_runner_begin.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_script.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_script_parse.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_span.c)
+    set_source_files_properties(
+        ${PROJECT_SOURCE_DIR}/src/app/extra_font_usb.c
+        ${PROJECT_SOURCE_DIR}/src/app/debug_frames.c
+        ${PROJECT_SOURCE_DIR}/src/app/debug_runner_begin.c
+        ${PROJECT_SOURCE_DIR}/src/app/headphone_parameters.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_dac_menu.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_meter.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_dac.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_stats.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_terrain.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/usb_screen_traffic.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_script.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_script_parse.c
+        ${PROJECT_SOURCE_DIR}/src/core/debug_span.c
+        ${PROJECT_SOURCE_DIR}/src/core/headphone_audio_switch.c
+        ${PROJECT_SOURCE_DIR}/src/gfx/wireframe.c
+        ${PROJECT_SOURCE_DIR}/src/settings/headphone_profile.c
+        board/debug_report_file.c
+        board/debug_report_reads.c
+        board/debug_script_file.c
+        board/fifo_words.c
+        board/profiler_prepare.c
+        board/time_file_take.c
+        board/trial_module.c
+        board/trial_record.c
+        board/update.c
+        board/usb_card.c
+        board/usb_dac_session.c
+        board/usb_port.c
+        board/usb_session.c
+        logic/fat_delete.c
+        logic/rtc_registers.c
+        logic/slot_copy.c
+        logic/updater_install.c
+        PROPERTIES COMPILE_OPTIONS "-Os;-flto;-ffat-lto-objects")
+    set_source_files_properties(
+        ${PROJECT_SOURCE_DIR}/src/app/home_art_backdrop.c
+        ${PROJECT_SOURCE_DIR}/src/app/screens/charge_level_text.c
+        board/usb_figure.c
+        PROPERTIES COMPILE_OPTIONS -Os)
+    if(ECHO_USB_SCREEN_CAPTURES)
+        target_sources(echo_usb_overlay PRIVATE board/usb_screen_capture.c)
+    endif()
+endif()
+set_target_properties(echo_usb_overlay PROPERTIES
+    SUFFIX .elf
+    LINK_DEPENDS "${ECHO_USB_OVERLAY_LINKER_SCRIPT};$<TARGET_FILE:echo_device>"
+)
+add_dependencies(echo_usb_overlay echo_device)
+target_include_directories(echo_usb_overlay PRIVATE
+    board
+    logic
+    ${PROJECT_SOURCE_DIR}/src/app
+    $<TARGET_PROPERTY:echo_app,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:echo_settings,INTERFACE_INCLUDE_DIRECTORIES>
+)
+target_link_libraries(echo_usb_overlay PRIVATE echo_device_logic echo_options gcc)
+if(NOT ECHO_RELEASE)
+    set(ECHO_USB_OVERLAY_LTO_OPTIONS -Os -flto -flto-partition=one)
+else()
+    set(ECHO_USB_OVERLAY_LTO_OPTIONS -fno-lto)
+endif()
+target_link_options(echo_usb_overlay PRIVATE
+    ${ECHO_USB_OVERLAY_LTO_OPTIONS}
+    -T${ECHO_USB_OVERLAY_LINKER_SCRIPT}
+    -Wl,--just-symbols=$<TARGET_FILE:echo_device>
+    -Wl,--allow-multiple-definition
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/echo_usb_overlay.map
+)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/screen_module.ld)
+set(ECHO_MODULE_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/module_imports.rsp)
+set(ECHO_MODULE_TARGETS "")
+set(ECHO_MODULE_OBJECT_TARGETS "")
+set(ECHO_MODULE_IMPORT_ARGUMENTS "")
+set(ECHO_MODULE_IMAGE_ARGUMENTS "")
+set(ECHO_MODULE_MAP_ARGUMENTS "")
+foreach(source IN LISTS ECHO_SCREEN_MODULE_FAST_SOURCES)
+    set_source_files_properties(${PROJECT_SOURCE_DIR}/${source} PROPERTIES COMPILE_OPTIONS -O2)
+endforeach()
+set_source_files_properties(
+    ${PROJECT_SOURCE_DIR}/src/core/parametric.c
+    ${PROJECT_SOURCE_DIR}/src/core/parametric_curve.c
+    ${PROJECT_SOURCE_DIR}/src/core/parametric_bound.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/logic/audio_shape.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/logic/audio_trig.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/logic/equalizer_design.c
+    ${PROJECT_SOURCE_DIR}/src/app/debug_requests.c
+    ${PROJECT_SOURCE_DIR}/src/app/debug_steps.c
+    ${PROJECT_SOURCE_DIR}/src/app/debug_screenshot.c
+    PROPERTIES COMPILE_OPTIONS -Os
+)
+foreach(module IN LISTS ECHO_SCREEN_MODULES)
+    if(module STREQUAL "process")
+        set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/audio_process.ld)
+    elseif(module STREQUAL "effects")
+        set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/audio_effects.ld)
+    elseif(module STREQUAL "dsp" OR module STREQUAL "ogg" OR module STREQUAL "source" OR module STREQUAL "dsd" OR module STREQUAL "ape_wma" OR module STREQUAL "reserve")
+        set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/audio_dsp.ld)
+    elseif(module STREQUAL "extension")
+        set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/extension_module.ld)
+    else()
+        set(ECHO_MODULE_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/overlay/screen_module.ld)
+    endif()
+    set(module_target echo_module_${module})
+    set(module_sources "")
+    set(module_includes "")
+    foreach(source IN LISTS ECHO_SCREEN_MODULE_SOURCES_${module})
+        echo_screen_module_owner(${source} owner name)
+        get_target_property(owner_directory ${owner} SOURCE_DIR)
+        list(APPEND module_sources ${PROJECT_SOURCE_DIR}/${source})
+        list(APPEND module_includes ${owner_directory} ${owner_directory}/include)
+    endforeach()
+    if(ECHO_MODULE_LINKER_SCRIPT STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/overlay/screen_module.ld"
+       AND NOT module STREQUAL "trial")
+        foreach(source IN LISTS ECHO_SCREEN_MODULE_UI_SOURCES)
+            list(APPEND module_sources ${PROJECT_SOURCE_DIR}/${source})
+        endforeach()
+        list(REMOVE_DUPLICATES module_sources)
+    endif()
+    list(REMOVE_DUPLICATES module_includes)
+    add_library(${module_target}_objects OBJECT ${module_sources})
+    target_compile_definitions(${module_target}_objects PRIVATE ECHO_DEVICE_MODULE)
+    if(module STREQUAL "dsp")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic echo_codec)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            aiff_probe=audio_dsp_aiff
+            core1_open_m4a=audio_dsp_open_m4a
+            m4a_stream_read=audio_dsp_read_m4a
+        )
+    endif()
+    if(module STREQUAL "process")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic)
+        target_include_directories(${module_target}_objects PRIVATE board)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            equalizer_design=audio_process_equalizer_design
+            equalizer_retune=audio_process_equalizer_retune
+            equalizer_run=audio_process_equalizer_run
+            audio_engine_stage_shape=audio_process_shape
+            audio_engine_stage_stretch=audio_process_stretch
+            audio_tempo_stage_start=audio_process_tempo_start
+            audio_tempo_stage_push=audio_process_tempo_push
+            audio_tempo_stage_pull=audio_process_tempo_pull
+            audio_tempo_stage_finish=audio_process_tempo_finish
+            audio_tempo_stage_pending=audio_process_tempo_pending
+            audio_engine_set_sleep_remaining=audio_process_set_sleep_remaining
+            audio_engine_repeat_mark=audio_process_repeat_mark
+        )
+    endif()
+    if(module STREQUAL "trial")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic)
+        target_include_directories(${module_target}_objects PRIVATE board
+            ${PROJECT_SOURCE_DIR}/src/app)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            headphone_store_load=trial_headphone_store_load
+            settings_store_read=trial_settings_store_read
+            player_restore=trial_player_restore
+            favorites_store_read=trial_favorites_store_read
+            spoken_store_read=trial_spoken_store_read
+            bluetooth_store_load=trial_bluetooth_store_load
+            card_files_prepare_step=trial_card_files_prepare_step
+            card_files_start_scan=trial_card_files_start_scan)
+    endif()
+    if(module STREQUAL "extension")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic)
+        target_include_directories(${module_target}_objects PRIVATE board)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            hal_clock_set_wall=extension_hal_clock_set_wall
+            hal_clock_restore_wall=extension_hal_clock_restore_wall
+            hal_file_remove=extension_hal_file_remove
+            standby_follow=extension_standby_follow
+            standby_frame=extension_standby_frame
+            wire_motion_draw=extension_wire_motion_draw
+            wire_motion_due=extension_wire_motion_due
+            wire_motion_end=extension_wire_motion_end
+            wire_motion_fit=extension_wire_motion_fit
+            wire_motion_progress=extension_wire_motion_progress
+            wire_motion_run=extension_wire_motion_run
+            wire_motion_shown=extension_wire_motion_shown
+            wire_motion_tick=extension_wire_motion_tick
+        )
+    endif()
+    if(module STREQUAL "ape_wma")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic echo_codec)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            core1_open_ape=audio_files_open_ape
+            core1_open_wma=audio_files_open_wma
+            ape_stream_read=audio_files_read_ape
+            asf_stream_read=audio_files_read_wma
+        )
+    endif()
+    if(module STREQUAL "effects")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic)
+        target_include_directories(${module_target}_objects PRIVATE board)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            audio_fade_in=audio_effects_fade_in
+            audio_fade_out=audio_effects_fade_out
+            audio_effects_design=audio_effects_module_design
+            audio_effects_run=audio_effects_module_run
+            audio_engine_settle=audio_effects_module_settle
+            hal_system_rtc_read=audio_effects_rtc_read
+            hal_system_rtc_set=audio_effects_rtc_set
+        )
+    endif()
+    if(module STREQUAL "source")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic echo_codec)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            core1_open_flac=audio_source_open_flac
+            core1_open_mp3=audio_source_open_mp3
+        )
+    endif()
+    if(module STREQUAL "ogg")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic echo_codec)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            core1_open_ogg=audio_ogg_open
+            ogg_stream_read=audio_ogg_read
+        )
+    endif()
+    if(module STREQUAL "dsd")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic echo_codec)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            core1_open_dsd=audio_dsd_open
+            dsd_stream_read=audio_dsd_read
+        )
+    endif()
+    if(module STREQUAL "reserve")
+        target_link_libraries(${module_target}_objects PRIVATE echo_device_logic)
+        target_compile_definitions(${module_target}_objects PRIVATE
+            fat_reserve=storage_reserve_run
+            fat_grow=storage_reserve_grow
+        )
+    endif()
+    target_include_directories(${module_target}_objects PRIVATE ${module_includes})
+    target_link_libraries(${module_target}_objects PRIVATE echo_app echo_options)
+    if(NOT module STREQUAL "process" AND NOT module STREQUAL "effects")
+        target_link_libraries(${module_target}_objects PRIVATE echo_compact)
+    endif()
+    add_executable(${module_target} $<TARGET_OBJECTS:${module_target}_objects>)
+    set_target_properties(${module_target} PROPERTIES
+        SUFFIX .elf
+        LINKER_LANGUAGE C
+        LINK_DEPENDS "${ECHO_MODULE_LINKER_SCRIPT};$<TARGET_FILE:echo_device>"
+    )
+    add_dependencies(${module_target} echo_device)
+    target_link_libraries(${module_target} PRIVATE gcc)
+    target_link_options(${module_target} PRIVATE
+        -fno-lto
+        -T${ECHO_MODULE_LINKER_SCRIPT}
+        -Wl,--just-symbols=$<TARGET_FILE:echo_device>
+        -Wl,--allow-multiple-definition
+        -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${module_target}.map
+    )
+    list(APPEND ECHO_MODULE_TARGETS ${module_target})
+    list(APPEND ECHO_MODULE_OBJECT_TARGETS ${module_target}_objects)
+    list(APPEND ECHO_MODULE_IMPORT_ARGUMENTS
+        --module ${module} $<TARGET_OBJECTS:${module_target}_objects>)
+    list(APPEND ECHO_MODULE_IMAGE_ARGUMENTS --module $<TARGET_FILE:${module_target}>)
+    list(APPEND ECHO_MODULE_MAP_ARGUMENTS
+        --module-map ${module}=${CMAKE_CURRENT_BINARY_DIR}/${module_target}.map)
+endforeach()
+set(ECHO_MODULE_IMPORT_FILE ${CMAKE_CURRENT_BINARY_DIR}/module_import_arguments.txt)
+file(GENERATE OUTPUT ${ECHO_MODULE_IMPORT_FILE}
+     CONTENT "$<JOIN:${ECHO_MODULE_IMPORT_ARGUMENTS},\n>\n")
+add_custom_target(echo_module_imports
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/module_imports.py
+        --nm ${CMAKE_NM}
+        --output ${ECHO_MODULE_IMPORTS}
+        @${ECHO_MODULE_IMPORT_FILE}
+    BYPRODUCTS ${ECHO_MODULE_IMPORTS}
+    DEPENDS ${ECHO_MODULE_IMPORT_FILE}
+    COMMAND_EXPAND_LISTS
+    VERBATIM
+)
+add_dependencies(echo_module_imports ${ECHO_MODULE_OBJECT_TARGETS})
+add_dependencies(echo_device echo_module_imports)
+target_link_options(echo_device PRIVATE -Wl,@${ECHO_MODULE_IMPORTS})
+set_property(TARGET echo_device APPEND PROPERTY LINK_DEPENDS ${ECHO_MODULE_IMPORTS})
+
+set(ECHO_DEVICE_IMAGE ${CMAKE_BINARY_DIR}/${FIRMWARE_UPDATE_FILE})
+set(ECHO_GLYPH_FACE_ARGUMENTS "")
+foreach(face_file ${ECHO_GLYPH_FACE_FILES})
+    list(APPEND ECHO_GLYPH_FACE_ARGUMENTS --glyph-face ${face_file})
+endforeach()
+set(ECHO_LANGUAGE_PACK_ARGUMENTS "")
+foreach(pack_file ${ECHO_LANGUAGE_PACK_FILES})
+    list(APPEND ECHO_LANGUAGE_PACK_ARGUMENTS --language-pack ${pack_file})
+endforeach()
+
+set(ECHO_DEVICE_LOGIC_OBJECTS ${CMAKE_CURRENT_BINARY_DIR}/device_logic_objects.txt)
+file(GENERATE OUTPUT ${ECHO_DEVICE_LOGIC_OBJECTS}
+    CONTENT "$<JOIN:$<TARGET_OBJECTS:echo_device_logic>,\n>\n")
+set(ECHO_OVERLAY_IMPORT_LIST ${CMAKE_CURRENT_BINARY_DIR}/overlay_imports.txt)
+list(JOIN ECHO_OVERLAY_IMPORTS "\n" ECHO_OVERLAY_IMPORT_TEXT)
+file(GENERATE OUTPUT ${ECHO_OVERLAY_IMPORT_LIST} CONTENT "${ECHO_OVERLAY_IMPORT_TEXT}\n")
+set(ECHO_LTO_LOGIC_ARGUMENTS --imports ${ECHO_OVERLAY_IMPORT_LIST} --imports ${ECHO_MODULE_IMPORTS})
+foreach(source IN LISTS ECHO_DEVICE_LOGIC_LTO_SOURCES)
+    list(APPEND ECHO_LTO_LOGIC_ARGUMENTS --lto-source ${source})
+endforeach()
+foreach(program core1 core1_mp3 core1_m4a core1_vorbis core1_opus core1_dsd core1_ape core1_wma)
+    list(APPEND ECHO_LTO_LOGIC_ARGUMENTS --core1-map ${CMAKE_CURRENT_BINARY_DIR}/echo_${program}.map)
+endforeach()
+
+add_custom_target(echo_device_image ALL
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_lto_logic.py
+        --main $<TARGET_FILE:echo_device>
+        --objects ${ECHO_DEVICE_LOGIC_OBJECTS}
+        --overlay $<TARGET_FILE:echo_rescan_overlay>
+        --overlay $<TARGET_FILE:echo_usb_overlay>
+        ${ECHO_LTO_LOGIC_ARGUMENTS}
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/image_artifacts.py
+        --build ${CMAKE_BINARY_DIR}
+        --elf $<TARGET_FILE:echo_device>
+        --elf $<TARGET_FILE:echo_rescan_overlay>
+        --elf $<TARGET_FILE:echo_usb_overlay>
+        --elf $<TARGET_FILE:echo_core1>
+        --elf $<TARGET_FILE:echo_core1_mp3>
+        --elf $<TARGET_FILE:echo_core1_m4a>
+        --elf $<TARGET_FILE:echo_core1_vorbis>
+        --elf $<TARGET_FILE:echo_core1_opus>
+        --elf $<TARGET_FILE:echo_core1_dsd>
+        --elf $<TARGET_FILE:echo_core1_ape>
+        --elf $<TARGET_FILE:echo_core1_wma>
+        ${ECHO_MODULE_IMAGE_ARGUMENTS}
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make_image.py
+        --elf $<TARGET_FILE:echo_device>
+        --overlay $<TARGET_FILE:echo_rescan_overlay>
+        --usb-overlay $<TARGET_FILE:echo_usb_overlay>
+        --core1-mp3 ${ECHO_CORE1_MP3_BINARY}
+        --core1-flac ${ECHO_CORE1_BINARY}
+        --core1-m4a ${ECHO_CORE1_M4A_BINARY}
+        --core1-vorbis ${ECHO_CORE1_VORBIS_BINARY}
+        --core1-opus ${ECHO_CORE1_OPUS_BINARY}
+        --core1-dsd ${ECHO_CORE1_DSD_BINARY}
+        --core1-ape ${ECHO_CORE1_APE_BINARY}
+        --core1-wma ${ECHO_CORE1_WMA_BINARY}
+        ${ECHO_GLYPH_FACE_ARGUMENTS}
+        ${ECHO_LANGUAGE_PACK_ARGUMENTS}
+        ${ECHO_MODULE_IMAGE_ARGUMENTS}
+        --output ${ECHO_DEVICE_IMAGE}
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/size_report.py
+        --build ${CMAKE_BINARY_DIR} --summary --preset $<IF:$<BOOL:${ECHO_RELEASE}>,release,device>
+        --output ${CMAKE_BINARY_DIR}/size-summary.txt
+        ${ECHO_LANGUAGE_PACK_ARGUMENTS}
+        ${ECHO_MODULE_MAP_ARGUMENTS}
+    BYPRODUCTS ${ECHO_DEVICE_IMAGE} ${CMAKE_BINARY_DIR}/size-summary.txt
+        ${CMAKE_BINARY_DIR}/image-artifacts.json
+    DEPENDS echo_device echo_rescan_overlay echo_usb_overlay ${ECHO_MODULE_TARGETS}
+        ${ECHO_CORE1_MP3_BINARY}
+        ${ECHO_CORE1_BINARY}
+        ${ECHO_CORE1_M4A_BINARY}
+        ${ECHO_CORE1_VORBIS_BINARY}
+        ${ECHO_CORE1_OPUS_BINARY}
+        ${ECHO_CORE1_DSD_BINARY}
+        ${ECHO_CORE1_APE_BINARY}
+        ${ECHO_CORE1_WMA_BINARY}
+        ${ECHO_LANGUAGE_PACK_FILES}
+        ${PROJECT_SOURCE_DIR}/tools/make_image.py
+        ${PROJECT_SOURCE_DIR}/tools/image_artifacts.py
+        ${PROJECT_SOURCE_DIR}/tools/check_lto_logic.py
+        ${ECHO_DEVICE_LOGIC_OBJECTS}
+        ${ECHO_OVERLAY_IMPORT_LIST}
+        ${ECHO_MODULE_IMPORTS}
+        ${PROJECT_SOURCE_DIR}/tools/identity.py
+        ${FIRMWARE_IDENTITY_FILE}
+    VERBATIM
+)
+
+add_dependencies(echo_device_image echo_language_packs)
+
+add_custom_target(echo_size_report
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/size_report.py
+        --build ${CMAKE_BINARY_DIR} ${ECHO_LANGUAGE_PACK_ARGUMENTS} ${ECHO_MODULE_MAP_ARGUMENTS}
+    DEPENDS echo_device echo_rescan_overlay echo_usb_overlay ${ECHO_MODULE_TARGETS}
+        echo_language_packs
+    VERBATIM
+    USES_TERMINAL
+)

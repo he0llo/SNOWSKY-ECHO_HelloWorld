@@ -1,0 +1,18 @@
+{
+  "name": "Hello World",
+  "short_name": "Hello World",
+  "usb_name": "Hello World Echo",
+  "usb_dac_name": "Hello World Echo DAC",
+  "manufacturer": "he0llo",
+  "id": "HELLOWLD",
+  "version": "3.0.0",
+  "data_directory": ".helloworld",
+  "update_file": "HELLOWORLD.IMG",
+  "playlist_start_directive": "HELLOWORLD-START",
+  "former_ids": [
+    "DBLSHARP",
+    "FRSHBS",
+    "GNARLYR",
+    "VANTA"
+  ]
+}

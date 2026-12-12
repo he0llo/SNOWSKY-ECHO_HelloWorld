@@ -1,0 +1,277 @@
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from echo_image_harness import EchoImageHarness, main
+from echo_emulator.usb_storage_host import phase_summary
+
+CARD_LUN = 1
+SECTOR = 512
+COMMAND_SECTORS = 256
+COMMANDS = int(os.environ.get("ECHO_THROUGHPUT_COMMANDS", "4"))
+FIRST_LBA = 8192
+SETTLE_MS = 300
+CONFIGURE_LIMIT_MS = 2000
+INT_DATA_CRC = 1 << 7
+FULL_SPEED_PACKET = 64
+HOST_MB_PER_S = 40
+INSTANT_HOST_MB_PER_S = 400
+INSTANT_CARD = {"WRITE_COMMAND_US": 20, "WRITE_BLOCK_US": 0, "READ_COMMAND_US": 20,
+                "READ_EXTRA_BLOCK_US": 0}
+FULL_SPEED_BYTES = 16 * 1024
+FAILING_WORD = 3000
+CRU_MMC_DIVIDERS = 0x30
+SD_FIELD = 0x00FF
+EMMC_FIELD = 0xFF00
+SD_CRYSTAL = 0x0080
+EMMC_CRYSTAL = 0x8000
+PLL_DIVIDERS = {96000000: 1, 200000000: 3}
+CARD_TYPE_52_MHZ = 0x03
+SWITCH_HIGH_SPEED_TIMING = 0x03B90100
+LEAVE_LIMIT_MS = 5000
+
+
+class EchoImageTest(EchoImageHarness):
+    def storage_host(self, fast=False, packet=SECTOR, rate=HOST_MB_PER_S):
+        from echo_emulator.emmc import SdCard, SparseDisk
+        from echo_emulator.fat_volume import Fat32Volume
+        from echo_emulator.usb_storage_host import ScsiHost, StorageHost
+        session = self.session(vbus=True)
+        machine = session.machine
+        disk = SparseDisk(1024 * 1024)
+        Fat32Volume(fsinfo=True).write_to(disk, 0)
+        card = SdCard(disk, machine)
+        card.high_speed = fast
+        session.card.card_type = CARD_TYPE_52_MHZ if fast else 0
+        machine.card_present = True
+        machine.sd_controller.card = card
+        machine.host_stays = True
+        machine.stub_symbol("msc_finished", lambda machine: 0)
+        machine.stub_symbol("usb_activity_quiet", lambda machine: 1)
+        host = StorageHost(machine, packet, rate)
+        machine.usb.host = host
+        machine.note("usb_activity_start")
+        session.run_to_first_frame()
+        self.assertEqual(machine.run(until=lambda: machine.usb_reset_ack,
+                                     until_ms=self.session_module.FRAME_LIMIT_MS), "condition met")
+        host.enumerate()
+        self.assertEqual(machine.run(until=host.configured,
+                                     until_ms=machine.milliseconds() + CONFIGURE_LIMIT_MS),
+                         "condition met")
+        self.assertEqual(machine.run(until=lambda: "usb_activity_start" in machine.reached,
+                                     until_ms=self.session_module.FRAME_LIMIT_MS), "condition met")
+        machine.run(until_ms=machine.milliseconds() + SETTLE_MS)
+        scsi = ScsiHost(machine, host)
+        self.assertTrue(scsi.until_ready(CARD_LUN))
+        return session, machine, card, disk, host, scsi
+
+    def pattern(self, index):
+        return bytes((index * 7 + offset * 13) & 0xFF for offset in range(COMMAND_SECTORS * SECTOR))
+
+    def clock_fields(self, machine):
+        value = machine.cru.regs.get(CRU_MMC_DIVIDERS, 0)
+        return value & SD_FIELD, value & EMMC_FIELD
+
+    def measure(self, fast, label=None, rate=HOST_MB_PER_S):
+        label = label or (" at high speed" if fast else "")
+        session, machine, card, disk, host, scsi = self.storage_host(fast, rate=rate)
+        written = [self.pattern(index) for index in range(COMMANDS)]
+        writes_before = len(card.writes)
+        host.events.clear()
+        draws = machine.trace("app_show_usb_area")
+        start = machine.microseconds()
+        for index, data in enumerate(written):
+            lba = FIRST_LBA + index * COMMAND_SECTORS
+            self.assertEqual(scsi.write(CARD_LUN, lba, data), (0, 0))
+        write_us = machine.microseconds() - start
+        write_phases = phase_summary(host.events)
+        write_draws = len(draws)
+        host.events.clear()
+        card_writes = card.writes[writes_before:]
+        reads_before = len(card.reads)
+        start = machine.microseconds()
+        for index, data in enumerate(written):
+            lba = FIRST_LBA + index * COMMAND_SECTORS
+            read, status = scsi.read(CARD_LUN, lba, COMMAND_SECTORS)
+            self.assertEqual(status, (0, 0))
+            self.assertEqual(read, data)
+        read_us = machine.microseconds() - start
+        read_phases = phase_summary(host.events)
+        card_reads = [count for _, _, count in card.reads[reads_before:]]
+        total = COMMANDS * COMMAND_SECTORS * SECTOR
+        for index, data in enumerate(written):
+            lba = FIRST_LBA + index * COMMAND_SECTORS
+            self.assertEqual(disk.read(lba, COMMAND_SECTORS), data)
+        print("\n[usb throughput%s] card write %.2f MB/s, read %.2f MB/s over %d KiB; "
+              "%d card write commands for %d WRITE(10)s, OUT armed for %s packets"
+              % (label, total / write_us, total / read_us, total // 1024,
+                 len(card_writes), COMMANDS, sorted(set(host.armed_packets))))
+        print("[usb screen%s] %.0f screen updates a second while writing"
+              % (label, write_draws * 1000000 / write_us))
+        for name, phases in (("write", write_phases), ("read", read_phases)):
+            print("[usb phases%s] %s: CBW to first data %.0f us, data %.0f us, last data to CSW "
+                  "%.0f us, CSW to next CBW %.0f us (longest %.0f us), longest packet gap %.0f us"
+                  % (label, name, phases["to_data_us"], phases["data_us"],
+                     phases["to_status_us"], phases["next_command_us"], phases["longest_gap_us"],
+                     phases["longest_packet_gap_us"]))
+        self.assertEqual([count for _, _, count in card_writes], [COMMAND_SECTORS] * COMMANDS)
+        self.assertEqual(card_reads, [COMMAND_SECTORS] * COMMANDS)
+        self.assertEqual(host.faults, [])
+        self.assertEqual(host.bad_disables, 0)
+        self.assertEqual(host.unflushed_fifo_uses, 0)
+        self.assertEqual(host.unflushed_tx_disables, 0)
+        self.assert_healthy(session)
+        return session, machine, card
+
+    def test_with_an_instant_card_the_firmware_sets_the_pace(self):
+        from echo_emulator import emmc
+        saved = {name: getattr(emmc, name) for name in INSTANT_CARD}
+        for name, value in INSTANT_CARD.items():
+            setattr(emmc, name, value)
+        try:
+            self.measure(fast=True, label=" with an instant card", rate=INSTANT_HOST_MB_PER_S)
+        finally:
+            for name, value in saved.items():
+                setattr(emmc, name, value)
+
+    def test_card_writes_stream_one_command_each_and_read_back_intact(self):
+        session, machine, card = self.measure(fast=False)
+        self.assertEqual(self.clock_fields(machine), (SD_CRYSTAL, EMMC_CRYSTAL))
+        self.assertNotIn(SWITCH_HIGH_SPEED_TIMING,
+                         [argument for _, index, argument in session.card.commands if index == 6])
+
+    def test_both_cards_use_the_pll_during_the_session_and_return_to_the_crystal(self):
+        session, machine, card = self.measure(fast=True)
+        divider = PLL_DIVIDERS[machine.pll_hz()]
+        self.assertEqual(self.clock_fields(machine), (divider, divider << 8))
+        self.assertEqual(machine.sd_controller.card_hz(), machine.pll_hz() // (divider + 1))
+        self.assertEqual(machine.emmc_controller.card_hz(), machine.sd_controller.card_hz())
+        self.assertEqual(card.switches, [0x00FFFFF1, 0x80FFFFF1])
+        self.assertEqual(1, sum(index == 6 and argument == SWITCH_HIGH_SPEED_TIMING
+                                for _, index, argument in session.card.commands))
+        machine.note("usb_session_stop_listening")
+        machine.host_stays = False
+        machine.vbus = False
+        self.assertEqual(machine.run(until=lambda: "usb_session_stop_listening" in machine.reached,
+                                     until_ms=machine.milliseconds() + LEAVE_LIMIT_MS),
+                         "condition met")
+        self.assertEqual(self.clock_fields(machine), (SD_CRYSTAL, EMMC_CRYSTAL))
+
+    def test_a_card_write_error_reaches_the_host_and_drops_the_card_to_the_crystal(self):
+        session, machine, card, disk, host, scsi = self.storage_host(fast=True)
+        self.assertEqual(self.clock_fields(machine)[0], PLL_DIVIDERS[machine.pll_hz()])
+        controller = machine.sd_controller
+        accept = controller.accept_word
+        state = {"words": 0}
+
+        def failing_word(value):
+            accept(value)
+            state["words"] += 1
+            if state["words"] == FAILING_WORD:
+                controller.raise_status(INT_DATA_CRC)
+
+        controller.accept_word = failing_word
+        status, residue = scsi.write(CARD_LUN, FIRST_LBA, self.pattern(0))
+        self.assertEqual((status, residue), (1, COMMAND_SECTORS * SECTOR))
+        controller.accept_word = accept
+        sense, status = scsi.request_sense(CARD_LUN)
+        self.assertEqual(status, (0, 0))
+        self.assertEqual((sense[2], sense[12]), (0x03, 0x0C))
+        self.assertEqual(self.clock_fields(machine), (SD_CRYSTAL, PLL_DIVIDERS[machine.pll_hz()] << 8))
+        self.assertEqual(scsi.write(CARD_LUN, FIRST_LBA, self.pattern(1)), (0, 0))
+        self.assertEqual(disk.read(FIRST_LBA, COMMAND_SECTORS), self.pattern(1))
+        self.assert_healthy(session)
+
+    def test_a_card_read_error_at_speed_fails_that_read_and_the_repeat_reads_at_the_crystal(self):
+        session, machine, card, disk, host, scsi = self.storage_host(fast=True)
+        data = self.pattern(2)
+        self.assertEqual(scsi.write(CARD_LUN, FIRST_LBA, data), (0, 0))
+        machine.sd_controller.inject_fifo_read_error(FAILING_WORD, INT_DATA_CRC)
+        _, status = scsi.read(CARD_LUN, FIRST_LBA, COMMAND_SECTORS)
+        self.assertEqual(status, (1, COMMAND_SECTORS * SECTOR))
+        sense, _ = scsi.request_sense(CARD_LUN)
+        self.assertEqual((sense[2], sense[12]), (0x03, 0x11))
+        self.assertEqual(self.clock_fields(machine)[0], SD_CRYSTAL)
+        read, status = scsi.read(CARD_LUN, FIRST_LBA, COMMAND_SECTORS)
+        self.assertEqual((read, status), (data, (0, 0)))
+        self.assert_healthy(session)
+
+    def test_at_full_speed_streamed_transfers_keep_to_the_cores_packet_limit(self):
+        session, machine, card, disk, host, scsi = self.storage_host(packet=FULL_SPEED_PACKET)
+        data = self.pattern(3)[:FULL_SPEED_BYTES]
+        self.assertEqual(scsi.write(CARD_LUN, FIRST_LBA, data), (0, 0))
+        read, status = scsi.read(CARD_LUN, FIRST_LBA, FULL_SPEED_BYTES // SECTOR)
+        self.assertEqual((read, status), (data, (0, 0)))
+        self.assertEqual(host.faults, [])
+        self.assertEqual(host.bad_disables, 0)
+        self.assertEqual(host.unflushed_fifo_uses, 0)
+        self.assertEqual(host.unflushed_tx_disables, 0)
+        self.assertEqual(max(host.armed_packets), 15)
+        self.assertEqual(max(host.in_sizes), 15 * FULL_SPEED_PACKET)
+        self.assert_healthy(session)
+
+    def test_hot_inserting_sd_card_during_usb_storage_keeps_polling_usb(self):
+        from echo_emulator.emmc import SdCard, SparseDisk
+        from echo_emulator.fat_volume import Fat32Volume
+        from echo_emulator.usb_storage_host import ScsiHost, StorageHost
+        session = self.session(vbus=True)
+        machine = session.machine
+        disk = SparseDisk(1024 * 1024)
+        Fat32Volume(fsinfo=True).write_to(disk, 0)
+        card = SdCard(disk, machine)
+        machine.card_present = False
+        machine.sd_controller.card = card
+        machine.host_stays = True
+        machine.stub_symbol("msc_finished", lambda machine: 0)
+        machine.stub_symbol("usb_activity_quiet", lambda machine: 1)
+        host = StorageHost(machine, SECTOR, HOST_MB_PER_S)
+        machine.usb.host = host
+        machine.note("usb_activity_start")
+        session.run_to_first_frame()
+        self.assertEqual(machine.run(until=lambda: machine.usb_reset_ack,
+                                     until_ms=self.session_module.FRAME_LIMIT_MS), "condition met")
+        host.enumerate()
+        self.assertEqual(machine.run(until=host.configured,
+                                     until_ms=machine.milliseconds() + CONFIGURE_LIMIT_MS),
+                         "condition met")
+        self.assertEqual(machine.run(until=lambda: "usb_activity_start" in machine.reached,
+                                     until_ms=self.session_module.FRAME_LIMIT_MS), "condition met")
+        scsi = ScsiHost(machine, host)
+        self.assertTrue(scsi.until_ready(0))
+        self.assertEqual(scsi.test_unit_ready(CARD_LUN)[0], 1)
+        sd_active = [False]
+        polls_during_sd = [0]
+        from unicorn.arm_const import UC_ARM_REG_LR
+        returns = set()
+
+        def leave_sd():
+            sd_active[0] = False
+
+        def enter_sd():
+            sd_active[0] = True
+            address = machine.reg(UC_ARM_REG_LR) & ~1
+            if address not in returns:
+                returns.add(address)
+                machine.add_address_hook(address, leave_sd)
+
+        def note_poll():
+            if sd_active[0]:
+                polls_during_sd[0] += 1
+
+        machine.hook_symbol("sd_start", enter_sd)
+        machine.hook_symbol("usb_poll", note_poll)
+        machine.card_present = True
+        machine.run(until_ms=machine.milliseconds() + 400)
+        self.assertTrue(scsi.until_ready(CARD_LUN))
+        self.assertGreater(polls_during_sd[0], 0)
+        self.assertEqual(host.faults, [])
+        self.assertEqual(host.bad_disables, 0)
+        self.assertEqual(host.unflushed_fifo_uses, 0)
+        self.assertEqual(host.unflushed_tx_disables, 0)
+        self.assert_healthy(session)
+
+
+if __name__ == "__main__":
+    sys.exit(main(EchoImageTest))

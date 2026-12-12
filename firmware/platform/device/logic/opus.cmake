@@ -1,0 +1,100 @@
+set(ECHO_OPUS_DIR ${PROJECT_SOURCE_DIR}/third_party/opus)
+set(ECHO_OPUS_SOURCES
+    ${ECHO_OPUS_DIR}/src/opus.c
+    ${ECHO_OPUS_DIR}/src/opus_decoder.c
+    ${ECHO_OPUS_DIR}/src/extensions.c
+    ${ECHO_OPUS_DIR}/celt/bands.c
+    ${ECHO_OPUS_DIR}/celt/celt.c
+    ${ECHO_OPUS_DIR}/celt/celt_decoder.c
+    ${ECHO_OPUS_DIR}/celt/cwrs.c
+    ${ECHO_OPUS_DIR}/celt/entcode.c
+    ${ECHO_OPUS_DIR}/celt/entdec.c
+    ${ECHO_OPUS_DIR}/celt/kiss_fft.c
+    ${ECHO_OPUS_DIR}/celt/laplace.c
+    ${ECHO_OPUS_DIR}/celt/mathops.c
+    ${ECHO_OPUS_DIR}/celt/mdct.c
+    ${ECHO_OPUS_DIR}/celt/pfa.c
+    ${ECHO_OPUS_DIR}/celt/modes.c
+    ${ECHO_OPUS_DIR}/celt/pitch.c
+    ${ECHO_OPUS_DIR}/celt/celt_lpc.c
+    ${ECHO_OPUS_DIR}/celt/quant_bands.c
+    ${ECHO_OPUS_DIR}/celt/rate.c
+    ${ECHO_OPUS_DIR}/celt/vq.c
+    ${ECHO_OPUS_DIR}/silk/CNG.c
+    ${ECHO_OPUS_DIR}/silk/code_signs.c
+    ${ECHO_OPUS_DIR}/silk/init_decoder.c
+    ${ECHO_OPUS_DIR}/silk/decode_core.c
+    ${ECHO_OPUS_DIR}/silk/decode_frame.c
+    ${ECHO_OPUS_DIR}/silk/decode_parameters.c
+    ${ECHO_OPUS_DIR}/silk/decode_indices.c
+    ${ECHO_OPUS_DIR}/silk/decode_pulses.c
+    ${ECHO_OPUS_DIR}/silk/decoder_set_fs.c
+    ${ECHO_OPUS_DIR}/silk/dec_API.c
+    ${ECHO_OPUS_DIR}/silk/gain_quant.c
+    ${ECHO_OPUS_DIR}/silk/NLSF_decode.c
+    ${ECHO_OPUS_DIR}/silk/PLC.c
+    ${ECHO_OPUS_DIR}/silk/shell_coder.c
+    ${ECHO_OPUS_DIR}/silk/tables_gain.c
+    ${ECHO_OPUS_DIR}/silk/tables_LTP.c
+    ${ECHO_OPUS_DIR}/silk/tables_NLSF_CB_NB_MB.c
+    ${ECHO_OPUS_DIR}/silk/tables_NLSF_CB_WB.c
+    ${ECHO_OPUS_DIR}/silk/tables_other.c
+    ${ECHO_OPUS_DIR}/silk/tables_pitch_lag.c
+    ${ECHO_OPUS_DIR}/silk/tables_pulses_per_block.c
+    ${ECHO_OPUS_DIR}/silk/NLSF_unpack.c
+    ${ECHO_OPUS_DIR}/silk/stereo_MS_to_LR.c
+    ${ECHO_OPUS_DIR}/silk/bwexpander_32.c
+    ${ECHO_OPUS_DIR}/silk/bwexpander.c
+    ${ECHO_OPUS_DIR}/silk/decode_pitch.c
+    ${ECHO_OPUS_DIR}/silk/lin2log.c
+    ${ECHO_OPUS_DIR}/silk/log2lin.c
+    ${ECHO_OPUS_DIR}/silk/LPC_analysis_filter.c
+    ${ECHO_OPUS_DIR}/silk/LPC_inv_pred_gain.c
+    ${ECHO_OPUS_DIR}/silk/table_LSF_cos.c
+    ${ECHO_OPUS_DIR}/silk/NLSF2A.c
+    ${ECHO_OPUS_DIR}/silk/NLSF_stabilize.c
+    ${ECHO_OPUS_DIR}/silk/pitch_est_tables.c
+    ${ECHO_OPUS_DIR}/silk/resampler.c
+    ${ECHO_OPUS_DIR}/silk/resampler_private_AR2.c
+    ${ECHO_OPUS_DIR}/silk/resampler_private_down_FIR.c
+    ${ECHO_OPUS_DIR}/silk/resampler_private_IIR_FIR.c
+    ${ECHO_OPUS_DIR}/silk/resampler_private_up2_HQ.c
+    ${ECHO_OPUS_DIR}/silk/resampler_rom.c
+    ${ECHO_OPUS_DIR}/silk/sort.c
+    ${ECHO_OPUS_DIR}/silk/sum_sqr_shift.c
+    ${ECHO_OPUS_DIR}/silk/stereo_decode_pred.c
+    ${ECHO_OPUS_DIR}/silk/LPC_fit.c
+    ${ECHO_OPUS_DIR}/port/decode_only.c
+)
+add_library(echo_opus STATIC ${ECHO_OPUS_SOURCES})
+target_include_directories(echo_opus SYSTEM PUBLIC ${ECHO_OPUS_DIR}/include ${ECHO_OPUS_DIR}/port)
+target_include_directories(echo_opus SYSTEM PRIVATE
+    ${ECHO_OPUS_DIR}
+    ${ECHO_OPUS_DIR}/celt
+    ${ECHO_OPUS_DIR}/silk
+    ${ECHO_OPUS_DIR}/silk/fixed
+)
+target_compile_definitions(echo_opus PRIVATE
+    OPUS_BUILD
+    FIXED_POINT
+    DISABLE_FLOAT_API
+    ENABLE_HARDENING
+    OPUS_PFA
+    PACKAGE_VERSION="1.6.1"
+)
+if(CMAKE_CROSSCOMPILING)
+    target_compile_definitions(echo_opus PRIVATE OPUS_ARM_INLINE_ASM OPUS_FAST_INT64=1)
+    set_source_files_properties(
+        ${ECHO_OPUS_DIR}/celt/bands.c
+        ${ECHO_OPUS_DIR}/celt/celt_decoder.c
+        ${ECHO_OPUS_DIR}/celt/entdec.c
+        ${ECHO_OPUS_DIR}/celt/kiss_fft.c
+        ${ECHO_OPUS_DIR}/celt/mdct.c
+        ${ECHO_OPUS_DIR}/celt/pitch.c
+        ${ECHO_OPUS_DIR}/celt/vq.c
+        ${ECHO_OPUS_DIR}/silk/decode_core.c
+        PROPERTIES COMPILE_OPTIONS -O3
+    )
+endif()
+target_compile_options(echo_opus PRIVATE -w -fno-strict-aliasing -include ${ECHO_OPUS_DIR}/port/opus_support.h)
+target_link_libraries(echo_opus PRIVATE echo_options)

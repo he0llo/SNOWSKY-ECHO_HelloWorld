@@ -1,0 +1,174 @@
+add_library(echo_app STATIC
+    ab_repeat.c
+    app.c
+    standby.c
+    cassette_art.c
+    modules/listening_module.c
+    screens/listening_screen.c
+    screens/moments_screen.c
+    screens/lyrics_screen.c
+    screens/listening_work.c
+    screens/recap_cards.c
+    screens/smart_list_screen.c
+    discovery_screen.c
+    discovery_text.c
+    discovery_preferences.c
+    discovery_playback.c
+    order_publish.c
+    order_adopt.c
+    path_file.c
+    store_file.c
+    personal_tags.c
+    player_jump.c
+    player_storage.c
+    player_queue.c
+    queue_edits.c
+    queue_actions.c
+    track_removal.c
+    hidden_tracks.c
+    hidden_choice.c
+    settings_backup.c
+    mixtape_store.c
+    mixtape_ui.c
+    cassette_ui.c
+    mixtape_screen.c
+    button_settings.c
+    listening_effects.c
+    listening_store.c
+    listening_store_view.c
+    listening_clear.c
+    card_files.c
+    app_screens.c
+    bluetooth_link.c
+    bluetooth_link_ui.c
+    bluetooth_store.c
+    bluetooth_store_read.c
+    board_layout.c
+    board_cover_layout.c
+    browse_screen.c
+    song_actions.c
+    browse_sections.c
+    cover_cache.c
+    extra_font.c
+    extra_font_usb.c
+    cover_cache_half.c
+    cover_placeholders.c
+    default_theme.c
+    default_theme_metrics.c
+    favorite_playlist.c
+    favorite_playlist_add.c
+    favorites_store.c
+    diagnostics_values.c
+    diagnostics_rows.c
+    about_layout.c
+    draw_profile.c
+    equalizer_presets.c
+    equalizer_ui.c
+    frame_overlay.c
+    home_art.c
+    home_art_init.c
+    home_art_backdrop.c
+    language.c
+    language_list.c
+    language_picker.c
+    missing_fonts.c
+    notice_band.c
+    language_module.c
+    library_rescan.c
+    music_check.c
+    music_check_boot.c
+    music_check_version.c
+    music_walk.c
+    music_record.c
+    library_store.c
+    modules/extension_module.c
+    menu_hold.c
+    modules/library_module.c
+    modules/settings_module.c
+    modules/equalizer_module.c
+    modules/views_module.c
+    modules/playing_module.c
+    modules/stage_module.c
+    modules/format_module.c
+    artist_album.c
+    player.c
+    player_restore.c
+    plug_modes.c
+    screen_modules.c
+    settings_preview.c
+    settings_screens.c
+    screens/set_clock_screen.c
+    settings_actions.c
+    screens/quick_settings_screen.c
+    screens/volume_screen.c
+    settings_store.c
+    battery_model.c
+    battery_model_read.c
+    battery_follow.c
+    settings_store_read.c
+    audio_settings.c
+    parametric_calls.c
+    parametric_store.c
+    parametric_store_save.c
+    headphone_store.c
+    headphone_store_file.c
+    headphone_parameters.c
+    headphone_store_path.c
+    headphone_store_edit.c
+    headphone_editor.c
+    spoken_store.c
+    start_stores.c
+    wall_time.c
+    screens/bluetooth_screen.c
+    screens/card_format_screen.c
+    screens/calendar_screen.c
+    screens/cassette_flip_screen.c
+    screens/clock_screen.c
+    screens/charge_screen.c
+    screens/charge_rate.c
+    screens/charge_art.c
+    screens/cover_flow_screen.c
+    screens/equalizer_screen.c
+    screens/parametric_screen.c
+    screens/sound_shaping_screen.c
+    screens/equalizer_browser.c
+    screens/equalizer_plot.c
+    screens/neon_art.c
+    screens/playing_work.c
+    screens/meter_now_playing.c
+    screens/sunset_scene.c
+    screens/sunset_art.c
+    screens/cassette_now_playing.c
+    screens/now_playing_screen.c
+    screens/now_playing_keys.c
+    screens/now_playing_fallback.c
+    screens/plug_chooser.c
+    screens/plug_art.c
+    screens/up_next_screen.c
+    screens/wire_boot.c
+)
+if(ECHO_RELEASE)
+    target_sources(echo_app PRIVATE diagnostics_menu_release.c)
+else()
+    target_sources(echo_app PRIVATE diagnostics_menu.c debug_loop.c debug_runner.c
+        debug_requests.c debug_screenshot.c debug_steps.c modules/debug_module.c settings_choose.c
+        screens/key_test_screen.c)
+endif()
+if(ECHO_BUILD_DEVICE)
+    target_sources(echo_app PRIVATE extension_calls.c clock_set_call.c screens/charge_level_text.c)
+    target_compile_definitions(echo_app PRIVATE ECHO_USB_OVERLAY_RENDERER)
+else()
+    list(TRANSFORM ECHO_RESCAN_OVERLAY_APP_SOURCES PREPEND ${PROJECT_SOURCE_DIR}/ OUTPUT_VARIABLE
+        echo_rescan_overlay_app_sources)
+    list(TRANSFORM ECHO_USB_OVERLAY_APP_SOURCES PREPEND ${PROJECT_SOURCE_DIR}/ OUTPUT_VARIABLE
+        echo_usb_overlay_app_sources)
+    target_sources(echo_app PRIVATE modules/linked_modules.c ${echo_rescan_overlay_app_sources}
+        ${echo_usb_overlay_app_sources})
+endif()
+target_include_directories(echo_app PUBLIC include PRIVATE .)
+target_link_libraries(echo_app
+    PUBLIC echo_core echo_gfx echo_ui echo_fonts echo_library echo_playback echo_settings echo_hal
+    PRIVATE echo_options echo_compact echo_lto
+)
+
+

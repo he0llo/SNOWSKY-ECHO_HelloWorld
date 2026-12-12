@@ -1,0 +1,16 @@
+name: Companion app feature idea
+description: Suggest a change to the Gnarlyr Companion app
+labels: [enhancement, companion]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would this help you do?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should it work in Companion?
+    validations:
+      required: true

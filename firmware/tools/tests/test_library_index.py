@@ -1,0 +1,779 @@
+import struct
+import sys
+import unicodedata
+import tempfile
+import unittest
+from unittest import mock
+from dataclasses import replace
+from pathlib import Path
+
+TOOLS_DIRECTORY = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS_DIRECTORY))
+
+import library_index
+from library_index import START_DIRECTIVE_TEXT as START
+from library_fixture import FIXTURE_TRACKS as SAMPLE_TRACKS
+
+HEADER_SIZE = 128
+SECTION_ENTRY = struct.Struct("<IIHH")
+TRACK_RECORD = struct.Struct("<IIHHHHIBBHII")
+ALBUM_RECORD = struct.Struct("<IHHHHHH")
+GROUP_RECORD = struct.Struct("<IIHH")
+FOLDER_RECORD = struct.Struct("<IHHIHH")
+
+
+def write_silent_flac(path, seconds):
+    sample_rate, channels, bits = 44100, 2, 16
+    packed = (sample_rate << 44) | ((channels - 1) << 41) | ((bits - 1) << 36)
+    packed |= sample_rate * seconds
+    info = struct.pack(">HH", 4096, 4096) + bytes(6) + packed.to_bytes(8, "big") + bytes(16)
+    header = bytes([0x80]) + len(info).to_bytes(3, "big")
+    path.write_bytes(b"fLaC" + header + info)
+
+
+class SortKeyTest(unittest.TestCase):
+    def test_case_is_ignored(self):
+        self.assertEqual(library_index.sort_key("abba"), library_index.sort_key("ABBA"))
+
+    def test_a_leading_the_is_ignored(self):
+        self.assertEqual("beatles", library_index.sort_key("The Beatles"))
+        self.assertEqual("theatre", library_index.sort_key("Theatre"))
+        self.assertEqual("the", library_index.sort_key("The"))
+
+    def test_accents_are_ignored(self):
+        self.assertEqual("bjork", library_index.sort_key("Björk"))
+
+
+class TagParsingTest(unittest.TestCase):
+    def test_numbers_take_the_leading_integer(self):
+        self.assertEqual(1, library_index.parse_number("1/10"))
+        self.assertEqual(7, library_index.parse_number("07"))
+        self.assertEqual(0, library_index.parse_number(""))
+        self.assertEqual(0, library_index.parse_number("x"))
+
+    def test_years_take_the_first_four_digits(self):
+        self.assertEqual(1980, library_index.parse_year("1980-08-01"))
+        self.assertEqual(2025, library_index.parse_year("2025"))
+        self.assertEqual(0, library_index.parse_year(""))
+        self.assertEqual(0, library_index.parse_year("19"))
+
+    def test_file_names_can_carry_disc_and_track_numbers(self):
+        self.assertEqual((1, 7), library_index.numbers_from_filename("1-07 - Get It Hot"))
+        self.assertEqual((0, 7), library_index.numbers_from_filename("07 - Shoots"))
+        self.assertEqual((0, 0), library_index.numbers_from_filename("Intro"))
+
+    def test_titles_from_file_names_drop_the_number_prefix(self):
+        self.assertEqual("Get It Hot", library_index.title_from_filename("1-07 - Get It Hot"))
+        self.assertEqual("Shoots", library_index.title_from_filename("07 - Shoots"))
+        self.assertEqual("Intro", library_index.title_from_filename("Intro"))
+
+
+class TrackFromTagsTest(unittest.TestCase):
+    def test_tags_are_used_when_present(self):
+        tags = {"title": ["Hells Bells"], "artist": ["AC/DC"], "albumartist": ["AC/DC"],
+                "album": ["Back In Black"], "genre": ["Metal"], "date": ["1980-08-01"],
+                "discnumber": ["1"], "tracknumber": ["1/10"]}
+        track = library_index.track_from_tags("AC DC/Back In Black/x.flac", tags, 312.8)
+        self.assertEqual(("Hells Bells", "AC/DC", "AC/DC"),
+                         (track.title, track.artist, track.album_artist))
+        self.assertEqual(("Back In Black", "Metal", 1980), (track.album, track.genre, track.year))
+        self.assertEqual((1, 1, 312800), (track.disc, track.number, track.duration_ms))
+
+    def test_missing_tags_fall_back_to_the_path(self):
+        track = library_index.track_from_tags("Artist/Some Album/1-03 - A Song.flac", {}, 1.0)
+        self.assertEqual("A Song", track.title)
+        self.assertEqual("Some Album", track.album)
+        self.assertEqual("Unknown Artist", track.artist)
+        self.assertEqual("Unknown Artist", track.album_artist)
+        self.assertEqual("Unknown Genre", track.genre)
+        self.assertEqual((1, 3), (track.disc, track.number))
+
+    def test_artists_fill_in_for_each_other(self):
+        only_album_artist = library_index.track_from_tags("a/b/c.flac", {"albumartist": ["X"]}, 1)
+        only_artist = library_index.track_from_tags("a/b/c.flac", {"artist": ["Y"]}, 1)
+        self.assertEqual("X", only_album_artist.artist)
+        self.assertEqual("Y", only_artist.album_artist)
+
+
+class BuildLibraryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = library_index.build_library(SAMPLE_TRACKS)
+
+    def album_titles(self, indices):
+        return [self.library.albums[index].title for index in indices]
+
+    def test_albums_are_sorted_by_title(self):
+        titles = [album.title for album in self.library.albums]
+        self.assertEqual(["Back In Black", "The Best of Something", "High Voltage", "Homogenic",
+                          "This Won't Be The Last Time"], titles)
+
+    def test_album_tracks_are_contiguous_and_in_track_order(self):
+        album = self.library.albums[0]
+        tracks = self.library.tracks[album.first_track:album.first_track + album.track_count]
+        self.assertEqual(["Hells Bells", "Shoot to Thrill"], [track.title for track in tracks])
+
+    def test_artists_are_sorted_and_list_albums_chronologically(self):
+        names = [artist.name for artist in self.library.artists]
+        self.assertEqual(["AC/DC", "acloudyskye", "The Beatles", "Björk"], names)
+        bjork = self.library.artists[3]
+        self.assertEqual(["Homogenic", "The Best of Something"], self.album_titles(bjork.albums))
+        self.assertEqual(["High Voltage", "Back In Black"],
+                         self.album_titles(self.library.artists[0].albums))
+
+    def test_album_artists_group_compilations(self):
+        names = [group.name for group in self.library.album_artists]
+        self.assertEqual(["AC/DC", "acloudyskye", "Björk", "Various Artists"], names)
+
+    def test_genres_include_unknown_genre(self):
+        names = [genre.name for genre in self.library.genres]
+        self.assertEqual(["Electronic", "Metal", "Pop", "Unknown Genre"], names)
+        self.assertEqual(["Back In Black", "High Voltage"],
+                         self.album_titles(self.library.genres[1].albums))
+
+    def test_title_order_sorts_all_songs(self):
+        titles = [self.library.tracks[index].title for index in self.library.title_order]
+        self.assertEqual(["Army of Me", "Hells Bells", "Help!", "Hunter",
+                          "It's a Long Way to the Top", "Jóga", "Shoot to Thrill", "Shoots"],
+                         titles)
+
+    def test_folders_form_a_sorted_tree(self):
+        root = self.library.folders[0]
+        self.assertEqual("", root.name)
+        names = [self.library.folders[index].name for index in root.subfolders]
+        self.assertEqual(["AC DC", "acloudyskye", "Björk", "Various Artists"], names)
+        homogenic = next(folder for folder in self.library.folders if folder.name == "Homogenic")
+        self.assertEqual(["Hunter", "Jóga"],
+                         [self.library.tracks[index].title for index in homogenic.tracks])
+
+
+def numbered_track(path, number):
+    return library_index.TrackInfo(path=path, title=path, artist="A", album_artist="A",
+                                   album=path.split("/")[0], genre="Pop", year=0, disc=1,
+                                   number=number, duration_ms=1000)
+
+
+class FolderFileOrderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = library_index.build_library([
+            numbered_track("Beta Checks/15 AIFF.aiff", 0),
+            numbered_track("Beta Checks/16 WMA.wma", 1),
+            numbered_track("Beta Checks/17 APE.ape", 0),
+            numbered_track("Numbered/a.flac", 3),
+            numbered_track("Numbered/b.flac", 1),
+            numbered_track("Numbered/c.flac", 2),
+            numbered_track("Untagged/c.flac", 0),
+            numbered_track("Untagged/a.flac", 0),
+            numbered_track("Untagged/b.flac", 0),
+        ])
+
+    def files_of(self, name):
+        folder = next(folder for folder in self.library.folders if folder.name == name)
+        return [self.library.tracks[index].path for index in folder.tracks], folder.flags
+
+    def test_one_unnumbered_file_puts_the_folder_in_name_order(self):
+        self.assertEqual((["Beta Checks/15 AIFF.aiff", "Beta Checks/16 WMA.wma",
+                           "Beta Checks/17 APE.ape"], library_index.FOLDER_NAMED),
+                         self.files_of("Beta Checks"))
+
+    def test_a_folder_of_numbered_files_keeps_track_order(self):
+        self.assertEqual((["Numbered/b.flac", "Numbered/c.flac", "Numbered/a.flac"], 0),
+                         self.files_of("Numbered"))
+
+    def test_a_folder_of_unnumbered_files_is_in_name_order(self):
+        self.assertEqual((["Untagged/a.flac", "Untagged/b.flac", "Untagged/c.flac"],
+                          library_index.FOLDER_NAMED), self.files_of("Untagged"))
+
+
+def guessed_track(path, artist, album):
+    return library_index.TrackInfo(path=path, title="Song", artist=artist, album_artist=artist,
+                                   album=album, genre="Pop", year=2025, disc=1, number=1,
+                                   duration_ms=1000, album_artist_guessed=True)
+
+
+class GuessedAlbumArtistTest(unittest.TestCase):
+    def album_artists_of(self, tracks):
+        library = library_index.build_library(tracks)
+        return [(album.title, library.album_artists[album.album_artist].name, album.track_count)
+                for album in library.albums]
+
+    def test_a_missing_album_artist_tag_is_marked(self):
+        untagged = library_index.track_from_tags("a/b/c.flac", {"artist": ["Y"]}, 1)
+        tagged = library_index.track_from_tags("a/b/c.flac", {"albumartist": ["X"]}, 1)
+        self.assertTrue(untagged.album_artist_guessed)
+        self.assertFalse(tagged.album_artist_guessed)
+
+    def test_a_featured_artist_stays_with_the_album(self):
+        albums = self.album_artists_of([
+            guessed_track("W/Hurry Up Tomorrow/01.flac", "The Weeknd & Justice",
+                          "Hurry Up Tomorrow"),
+            guessed_track("W/Hurry Up Tomorrow/02.flac", "The Weeknd", "Hurry Up Tomorrow"),
+            guessed_track("W/Hurry Up Tomorrow/03.flac", "The Weeknd", "Hurry Up Tomorrow"),
+        ])
+        self.assertEqual([("Hurry Up Tomorrow", "The Weeknd", 3)], albums)
+
+    def test_a_tie_goes_to_the_artist_first_in_order(self):
+        albums = self.album_artists_of([
+            guessed_track("D/Split/01.flac", "Second", "Split"),
+            guessed_track("D/Split/02.flac", "First", "Split"),
+        ])
+        self.assertEqual([("Split", "First", 2)], albums)
+
+    def test_other_folders_keep_their_albums(self):
+        albums = self.album_artists_of([
+            guessed_track("A/Same Name/01.flac", "Alpha", "Same Name"),
+            guessed_track("B/Same Name/01.flac", "Beta", "Same Name"),
+        ])
+        self.assertEqual(2, len(albums))
+
+
+def spoken_test_track(path, title, artist, album):
+    return library_index.TrackInfo(path=path, title=title, artist=artist, album_artist=artist,
+                                   album=album, genre="Rock", year=0, disc=1, number=1,
+                                   duration_ms=1000)
+
+
+class SpokenWordTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = library_index.build_library([
+            spoken_test_track("Audiobooks/Book/01 Chapter.mp3", "Chapter", "Narrator", "Book"),
+            spoken_test_track("Music/Audiobooks/Song.mp3", "Song", "Narrator", "Book"),
+            spoken_test_track("podcast/Show/Episode.mp3", "Episode", "Host", "Show"),
+        ])
+        cls.data = library_index.encode_library(cls.library)
+
+    def test_only_the_first_folder_makes_a_track_spoken(self):
+        self.assertEqual([0, 1, 1], [library_index.spoken_of(track)
+                                     for track in self.library.tracks])
+        self.assertEqual(0, library_index.spoken_of(spoken_test_track("Podcasts.mp3", "", "",
+                                                                      "")))
+
+    def test_m4b_files_are_spoken_outside_the_named_folders(self):
+        tracks = [spoken_test_track(path, "Book", "Reader", "Book") for path in
+                  ("Book.m4b", "Downloads/Writer/Book.M4B", "Music/Album/Book.m4a",
+                   "Downloads/Book.m4b.mp3")]
+        self.assertEqual([1, 1, 0, 0], [library_index.spoken_of(track) for track in tracks])
+        model = library_index.build_library(tracks)
+        self.assertEqual(2, model.music_tracks)
+        self.assertEqual(4, len(model.tracks))
+
+    def test_spoken_word_sorts_after_the_music(self):
+        self.assertEqual(["Song", "Chapter", "Episode"],
+                         [track.title for track in self.library.tracks])
+        self.assertEqual(["Book", "Book", "Show"], [album.title for album in self.library.albums])
+        self.assertEqual(["Narrator", "Host", "Narrator"],
+                         [artist.name for artist in self.library.artists])
+        self.assertEqual([0], self.library.artists[0].albums)
+
+    def test_the_header_counts_the_music(self):
+        music = [SECTION_ENTRY.unpack_from(self.data, 8 + number * SECTION_ENTRY.size)[3]
+                 for number in range(10)]
+        self.assertEqual([1, 1, 1, 1, 1, 0, 1, 0, 0, 0], music)
+
+
+class CueFolderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        music = TOOLS_DIRECTORY.parent / "tests" / "fixtures" / "cue_music"
+        tracks, _, _ = library_index.scan(music)
+        cls.library = library_index.build_library(tracks)
+
+    def folder(self, name):
+        return next(folder for folder in self.library.folders if folder.name == name)
+
+    def test_a_cue_backed_file_is_one_entry_of_its_folder(self):
+        album = self.folder("Cue Album")
+        self.assertEqual(["Opening"], [self.library.tracks[index].title for index in album.tracks])
+        self.assertEqual(["Cue Album.cue"],
+                         [self.library.folders[index].name for index in album.subfolders])
+
+    def test_the_sheet_is_a_folder_of_its_tracks(self):
+        sheet = self.folder("Cue Album.cue")
+        self.assertEqual(library_index.FOLDER_SHEET, sheet.flags)
+        self.assertEqual(["Opening", "Middle Part", "Closing"],
+                         [self.library.tracks[index].title for index in sheet.tracks])
+        self.assertEqual([], sheet.subfolders)
+
+    def test_sheet_tracks_belong_to_the_folder_of_their_file(self):
+        album = self.library.folders.index(self.folder("Cue Album"))
+        sheet = self.folder("Cue Album.cue")
+        self.assertEqual({album},
+                         {self.library.track_folders[index] for index in sheet.tracks})
+
+    def test_albums_keep_every_cue_track(self):
+        album = next(album for album in self.library.albums if album.title == "Cue Album")
+        self.assertEqual(3, album.track_count)
+
+
+class M4bTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixtures = TOOLS_DIRECTORY.parent / "tests" / "fixtures"
+        cls.tracks, _, cls.failures = library_index.scan(cls.fixtures / "m4b_music")
+
+    def book(self, name):
+        return sorted((track for track in self.tracks if Path(track.path).name == name),
+                      key=lambda track: track.start_ms)
+
+    def test_chpl_and_text_chapters_survive_desktop_indexing(self):
+        self.assertEqual([], self.failures)
+        self.assertEqual(16, len(self.tracks))
+        self.assertEqual(["Opening", "The Middle", "Finale"],
+                         [track.title for track in self.book("Chpl Book.m4b")])
+        self.assertEqual([0, 100000, 220000],
+                         [track.start_ms for track in self.book("Chpl Book.m4b")])
+        self.assertEqual([100000, 220000, 0],
+                         [track.end_ms for track in self.book("Chpl Book.m4b")])
+        self.assertEqual([100000, 120000, 80000],
+                         [track.duration_ms for track in self.book("Chpl Book.m4b")])
+        self.assertEqual([1, 2, 3], [track.number for track in self.book("Chpl Book.m4b")])
+
+    def test_chpl_without_a_reserved_word_and_text_samples_are_supported(self):
+        self.assertEqual(["Part One", "Part Two"],
+                         [track.title for track in self.book("Nero Book.m4b")])
+        self.assertEqual([0, 50000], [track.start_ms for track in self.book("Nero Book.m4b")])
+        self.assertEqual(["One", "Two", "Three", "Four"],
+                         [track.title for track in self.book("Track Book.m4b")])
+        self.assertEqual([0, 60000, 120000, 210000],
+                         [track.start_ms for track in self.book("Track Book.m4b")])
+
+    def test_unusable_chapter_metadata_preserves_the_whole_book(self):
+        for name in ["Plain Book.m4b", "Single Chapter.m4b", "Broken Chpl.m4b",
+                     "Broken Track.m4b"]:
+            with self.subTest(name=name):
+                tracks = self.book(name)
+                self.assertEqual(1, len(tracks))
+                self.assertEqual((0, 0, ""),
+                                 (tracks[0].start_ms, tracks[0].end_ms, tracks[0].sheet))
+
+    def test_repeated_backwards_and_late_chapters_match_player_cleanup(self):
+        tracks = self.book("Messy Chpl.m4b")
+        self.assertEqual([0, 100000, 150000], [track.start_ms for track in tracks])
+        self.assertEqual(["A", "é" * 31, "Chapter 3"], [track.title for track in tracks])
+        self.assertEqual([100000, 50000, 150000], [track.duration_ms for track in tracks])
+
+    def test_chapter_folders_hide_the_duplicate_whole_file_row(self):
+        model = library_index.build_library(self.tracks)
+        shelf = next(folder for folder in model.folders if folder.name == "Audiobooks")
+        self.assertEqual(4, len(shelf.tracks))
+        self.assertEqual(4, len(shelf.subfolders))
+        book = next(folder for folder in model.folders if folder.name == "Chpl Book")
+        self.assertEqual(3, book.flags)
+        self.assertEqual(["Opening", "The Middle", "Finale"],
+                         [model.tracks[index].title for index in book.tracks])
+        self.assertEqual([], book.subfolders)
+        self.assertEqual({model.folders.index(shelf)},
+                         {model.track_folders[index] for index in book.tracks})
+
+    def test_real_ffmpeg_chapters_match_the_player_for_both_styles(self):
+        tracks, _, failures = library_index.scan(self.fixtures / "m4b_real")
+        self.assertEqual([], failures)
+        self.assertEqual(6, len(tracks))
+        for name in ["Real Book.m4b", "Real Track.m4b"]:
+            book = sorted((track for track in tracks if Path(track.path).name == name),
+                          key=lambda track: track.start_ms)
+            self.assertEqual([0, 400, 700], [track.start_ms for track in book])
+            self.assertEqual(["Intro", "Middle", "End"], [track.title for track in book])
+
+    def test_bad_chpl_metadata_still_uses_a_valid_referenced_text_track(self):
+        raw = bytearray((self.fixtures / "m4b_real/Audiobooks/Real Book.m4b").read_bytes())
+        at = raw.index(b"chpl")
+        raw[at + 12] = 255
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Book.m4b").write_bytes(raw)
+            tracks, _, failures = library_index.scan(root)
+        self.assertEqual([], failures)
+        self.assertEqual([0, 400, 700], [track.start_ms for track in tracks])
+
+    def test_music_m4a_chapters_are_not_split_into_audiobook_parts(self):
+        raw = (self.fixtures / "m4b_real/Audiobooks/Real Book.m4b").read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Music.m4a").write_bytes(raw)
+            tracks, _, failures = library_index.scan(root)
+        self.assertEqual([], failures)
+        self.assertEqual(1, len(tracks))
+        self.assertEqual((0, 0, ""), (tracks[0].start_ms, tracks[0].end_ms, tracks[0].sheet))
+
+
+class EncodeLibraryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = library_index.build_library(SAMPLE_TRACKS)
+        cls.data = library_index.encode_library(cls.library)
+
+    def section(self, number):
+        return SECTION_ENTRY.unpack_from(self.data, 8 + number * SECTION_ENTRY.size)
+
+    def string_at(self, offset):
+        strings_offset = self.section(9)[0]
+        start = strings_offset + offset
+        return self.data[start:self.data.index(b"\0", start)].decode("utf-8")
+
+    def test_the_header_identifies_the_format(self):
+        magic, version, sections = struct.unpack_from("<4sHH", self.data, 0)
+        self.assertEqual((b"DSDB", 2, 10), (magic, version, sections))
+        self.assertEqual(HEADER_SIZE, self.section(0)[0])
+
+    def test_sections_declare_their_counts_and_record_sizes(self):
+        expected = [(8, 32), (5, 16), (4, 12), (4, 12), (4, 12)]
+        for number, (count, size) in enumerate(expected):
+            _, actual_count, actual_size, _ = self.section(number)
+            self.assertEqual((count, size), (actual_count, actual_size))
+
+    def test_track_records_round_trip(self):
+        offset = self.section(0)[0]
+        fields = TRACK_RECORD.unpack_from(self.data, offset)
+        self.assertEqual("Hells Bells", self.string_at(fields[0]))
+        self.assertEqual("AC DC/Back In Black/1-01 - Hells Bells.flac", self.string_at(fields[1]))
+        self.assertEqual((0, 0, 1), (fields[2], fields[3], fields[4]))
+        self.assertEqual((60000, 1, 1), (fields[6], fields[7], fields[8]))
+        self.assertEqual((0, 0), (fields[10], fields[11]))
+
+    def test_album_records_round_trip(self):
+        fields = ALBUM_RECORD.unpack_from(self.data, self.section(1)[0] + ALBUM_RECORD.size)
+        self.assertEqual("The Best of Something", self.string_at(fields[0]))
+        self.assertEqual((3, 2, 2001), (fields[1], fields[2], fields[3]))
+        self.assertEqual(0xFFFF, fields[6])
+
+    def test_group_links_point_at_albums(self):
+        links_offset = self.section(8)[0]
+        name, first_link, count, _ = GROUP_RECORD.unpack_from(
+            self.data, self.section(2)[0] + 3 * GROUP_RECORD.size)
+        self.assertEqual("Björk", self.string_at(name))
+        albums = struct.unpack_from(f"<{count}H", self.data, links_offset + 2 * first_link)
+        self.assertEqual((3, 1), albums)
+
+    def test_strings_are_stored_once(self):
+        strings_offset, strings_size, _, _ = self.section(9)
+        blob = self.data[strings_offset:strings_offset + strings_size]
+        self.assertEqual(0, blob[0])
+        self.assertEqual(1, blob.count(b"\0AC/DC\0"))
+
+
+class PlaylistParsingTest(unittest.TestCase):
+    def test_entries_skip_comments_and_blank_lines(self):
+        text = "#EXTM3U\n#EXTINF:312,AC/DC - Hells Bells\nA/B/one.flac\n\n  A/B/two.flac  \n"
+        entries = library_index.parse_m3u(text)
+        self.assertEqual(["A/B/one.flac", "A/B/two.flac"], [entry.path for entry in entries])
+        self.assertEqual([None, None], [entry.start for entry in entries])
+
+    def test_a_start_directive_belongs_to_the_next_entry_only(self):
+        text = f"#EXTM3U\n{START}1500\nA/one.flac\nA/two.flac\n  {START}0  \nA/three.flac\n"
+        self.assertEqual([1500, None, 0], [entry.start for entry in library_index.parse_m3u(text)])
+
+    def test_a_malformed_start_directive_is_ignored(self):
+        for line in (START, START + "12x", START + "-5", START + "12345678901", START + "4294967295",
+                     START.lower() + "5"):
+            entries = library_index.parse_m3u(f"{line}\nA/one.flac\n")
+            self.assertIsNone(entries[0].start, line)
+
+    def test_the_last_start_directive_before_an_entry_wins(self):
+        text = f"{START}10\n{START}20\nA/one.flac\n"
+        self.assertEqual(20, library_index.parse_m3u(text)[0].start)
+
+    def test_utf8_with_a_byte_order_mark_is_decoded(self):
+        data = "\ufeffBjörk/Homogenic/01 - Hunter.flac\n".encode("utf-8")
+        self.assertEqual("Björk/Homogenic/01 - Hunter.flac\n", library_index.decode_playlist(data))
+
+    def test_windows_1252_is_the_fallback(self):
+        data = "Björk\\Homogenic\\01 - Hunter.flac".encode("cp1252")
+        self.assertEqual("Björk\\Homogenic\\01 - Hunter.flac", library_index.decode_playlist(data))
+
+
+class PlaylistResolutionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.paths = library_index.PathIndex(SAMPLE_TRACKS)
+
+    def resolve(self, entry, playlist_folder="Playlists"):
+        index = self.paths.resolve(library_index.PlaylistEntry(entry), playlist_folder)
+        return SAMPLE_TRACKS[index].title if index is not None else None
+
+    def test_paths_relative_to_the_playlist_resolve(self):
+        self.assertEqual("Hells Bells",
+                         self.resolve("../AC DC/Back In Black/1-01 - Hells Bells.flac"))
+
+    def test_paths_relative_to_the_music_root_resolve(self):
+        self.assertEqual("Hunter", self.resolve("Björk/Homogenic/01 - Hunter.flac"))
+
+    def test_absolute_windows_paths_resolve_by_their_ending(self):
+        entry = "C:\\Users\\Me\\Music\\AC DC\\Back In Black\\1-01 - Hells Bells.flac"
+        self.assertEqual("Hells Bells", self.resolve(entry))
+
+    def test_matching_ignores_case(self):
+        self.assertEqual("Hunter", self.resolve("björk/HOMOGENIC/01 - hunter.FLAC"))
+
+    def test_unknown_files_do_not_resolve(self):
+        self.assertIsNone(self.resolve("Nobody/Nothing/01 - Silence.flac"))
+        self.assertIsNone(self.resolve("http://radio.example/stream"))
+
+
+class PlaylistPartResolutionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        def part(number, start):
+            return replace(SAMPLE_TRACKS[0], path="Cue/Album.flac", title=f"Part {number}",
+                           start_ms=start, number=number)
+        cls.tracks = [part(1, 0), part(2, 1000), part(3, 2493)]
+        cls.paths = library_index.PathIndex(cls.tracks)
+
+    def resolve(self, entry, start):
+        index = self.paths.resolve(library_index.PlaylistEntry(entry, start), "")
+        return self.tracks[index].title if index is not None else None
+
+    def test_a_start_picks_the_part_that_begins_there(self):
+        self.assertEqual("Part 1", self.resolve("Cue/Album.flac", 0))
+        self.assertEqual("Part 2", self.resolve("Cue/Album.flac", 1000))
+
+    def test_a_plain_path_keeps_the_last_part(self):
+        self.assertEqual("Part 3", self.resolve("Cue/Album.flac", None))
+
+    def test_an_unknown_start_keeps_the_last_part(self):
+        self.assertEqual("Part 3", self.resolve("Cue/Album.flac", 7))
+
+    def test_a_start_on_an_unknown_file_resolves_nothing(self):
+        self.assertIsNone(self.resolve("Cue/Other.flac", 1000))
+
+
+class PlaylistLibraryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        playlists = [
+            library_index.RawPlaylist("Road Trip", "Playlists", [
+                library_index.PlaylistEntry(entry) for entry in (
+                    "../acloudyskye/This Won't Be The Last Time/01 - Shoots.flac",
+                    "../AC DC/Back In Black/1-01 - Hells Bells.flac",
+                    "../Missing/Gone.flac")]),
+            library_index.RawPlaylist(
+                "Calm", "", [library_index.PlaylistEntry("Björk/Homogenic/02 - Jóga.flac")]),
+        ]
+        cls.library = library_index.build_library(SAMPLE_TRACKS, playlists)
+        cls.data = library_index.encode_library(cls.library)
+
+    def test_playlists_are_sorted_by_name(self):
+        self.assertEqual(["Calm", "Road Trip"], [playlist.name for playlist in self.library.playlists])
+
+    def test_playlists_keep_their_resolved_order_and_drop_unknown_entries(self):
+        road_trip = self.library.playlists[1]
+        self.assertEqual(["Shoots", "Hells Bells"],
+                         [self.library.tracks[index].title for index in road_trip.tracks])
+        self.assertEqual(1, road_trip.unresolved)
+
+    def test_playlists_are_encoded_with_their_tracks(self):
+        offset, count, size, _ = SECTION_ENTRY.unpack_from(self.data, 8 + 7 * SECTION_ENTRY.size)
+        self.assertEqual((2, 12), (count, size))
+        links_offset = SECTION_ENTRY.unpack_from(self.data, 8 + 8 * SECTION_ENTRY.size)[0]
+        _, first_link, track_count, _ = GROUP_RECORD.unpack_from(self.data, offset + GROUP_RECORD.size)
+        tracks = struct.unpack_from(f"<{track_count}H", self.data, links_offset + 2 * first_link)
+        self.assertEqual(["Shoots", "Hells Bells"], [self.library.tracks[index].title for index in tracks])
+
+
+class ReadTrackTest(unittest.TestCase):
+    def test_tags_and_duration_are_read_from_a_flac_file(self):
+        from mutagen.flac import FLAC
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Artist" / "Album" / "01 - Song.flac"
+            path.parent.mkdir(parents=True)
+            write_silent_flac(path, 3)
+            audio = FLAC(path)
+            audio["title"] = "Tagged Title"
+            audio["artist"] = "Tagged Artist"
+            audio.save()
+            track = library_index.read_track(root, path)
+        self.assertEqual("Artist/Album/01 - Song.flac", track.path)
+        self.assertEqual(("Tagged Title", "Tagged Artist"), (track.title, track.artist))
+        self.assertEqual(3000, track.duration_ms)
+
+
+class UnicodeFormTest(unittest.TestCase):
+    def test_decomposed_file_names_are_stored_composed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Sigur Ro\u0301s" / "A\u0301gætis byrjun" / "01 Intro.flac"
+            path.parent.mkdir(parents=True)
+            write_silent_flac(path, 1)
+            track = library_index.read_track(root, path)
+        self.assertEqual("Sigur R\u00f3s/\u00c1gætis byrjun/01 Intro.flac", track.path)
+        self.assertTrue(unicodedata.is_normalized("NFC", track.path))
+
+    def test_decomposed_tags_are_stored_composed(self):
+        from mutagen.flac import FLAC
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "song.flac"
+            write_silent_flac(path, 1)
+            audio = FLAC(path)
+            audio["artist"] = "Bjo\u0308rk"
+            audio.save()
+            track = library_index.read_track(root, path)
+        self.assertEqual("Bj\u00f6rk", track.artist)
+
+    def test_decomposed_playlist_entries_and_folders_are_composed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Lists Ro\u0301s" / "mix.m3u"
+            path.parent.mkdir()
+            path.write_text("Bjo\u0308rk/Homogenic/01 - Hunter.flac\n", encoding="utf-8")
+            playlist = library_index.read_playlist(root, path)
+        self.assertEqual("Lists R\u00f3s", playlist.folder)
+        self.assertEqual([("Bj\u00f6rk/Homogenic/01 - Hunter.flac", None)], playlist.entries)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class CombinedLibraryTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.card, self.internal = root / "card", root / "internal"
+
+    def song(self, drive, path):
+        target = drive / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_silent_flac(target, 1)
+
+    def playlist(self, drive, path, *lines):
+        target = drive / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def scanned(self):
+        tracks, playlists, failures = library_index.scan(self.card, self.internal)
+        self.assertEqual(failures, [])
+        return tracks, playlists
+
+    def test_the_marker_matches_the_firmware_constant(self):
+        header = (TOOLS_DIRECTORY.parent / "src" / "core" / "include" / "core" /
+                  "drive_path.h").read_text(encoding="utf-8")
+        self.assertIn("#define DRIVE_PATH_INTERNAL '%s'" % library_index.INTERNAL_MARKER, header)
+
+    def test_internal_tracks_carry_the_marker_and_card_tracks_do_not(self):
+        self.song(self.card, "Card/01 Card.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        tracks, _ = self.scanned()
+        self.assertEqual(sorted(track.path for track in tracks),
+                         ["\"/Inside/01 Inside.flac", "Card/01 Card.flac"])
+
+    def test_the_card_copy_of_a_relative_path_wins_with_ascii_case_ignored(self):
+        self.song(self.card, "Shared/01 Same.flac")
+        self.song(self.internal, "SHARED/01 same.flac")
+        self.song(self.internal, "Other/02 Other.flac")
+        tracks, _ = self.scanned()
+        self.assertEqual(sorted(track.path for track in tracks),
+                         ["\"/Other/02 Other.flac", "Shared/01 Same.flac"])
+
+    def test_without_an_internal_root_nothing_changes(self):
+        self.song(self.card, "Card/01 Card.flac")
+        self.assertEqual(library_index.scan(self.card), library_index.scan(self.card, None))
+
+    def test_an_internal_audiobooks_folder_is_spoken_word(self):
+        self.song(self.internal, "Audiobooks/Book/01 Part.flac")
+        self.song(self.internal, "Music/01 Song.flac")
+        tracks, _ = self.scanned()
+        spoken = {track.path: library_index.spoken_of(track) for track in tracks}
+        self.assertEqual(spoken, {"\"/Audiobooks/Book/01 Part.flac": 1, "\"/Music/01 Song.flac": 0})
+
+    def test_the_internal_folder_is_the_first_folder_of_the_root(self):
+        self.song(self.card, "!Bang/01 Bang.flac")
+        self.song(self.card, "0 Zero/01 Zero.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        root = model.folders[0]
+        self.assertEqual(model.folders[root.subfolders[0]].name, library_index.INTERNAL_MARKER)
+
+    def test_an_internal_playlist_resolves_against_its_own_drive_first(self):
+        self.song(self.card, "Album/01 Song.flac")
+        self.song(self.internal, "Album/02 Song.flac")
+        self.song(self.internal, "Lists/Here.flac")
+        self.playlist(self.internal, "Lists/Mine.m3u", "Here.flac", "Album/02 Song.flac",
+                      "/Album/02 Song.flac", "01 Song.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        mine = next(playlist for playlist in model.playlists if playlist.name == "Mine")
+        self.assertEqual([model.tracks[index].path for index in mine.tracks],
+                         ["\"/Lists/Here.flac", "\"/Album/02 Song.flac",
+                          "\"/Album/02 Song.flac", "Album/01 Song.flac"])
+
+    def test_a_suffix_tie_prefers_the_playlist_drive(self):
+        self.song(self.card, "One/Song.flac")
+        self.song(self.internal, "Two/Song.flac")
+        self.playlist(self.card, "Card.m3u", "Elsewhere/Song.flac")
+        self.playlist(self.internal, "Inside.m3u", "Elsewhere/Song.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        found = {playlist.name: [model.tracks[index].path for index in playlist.tracks]
+                 for playlist in model.playlists}
+        self.assertEqual(found, {"Card": ["One/Song.flac"], "Inside": ["\"/Two/Song.flac"]})
+
+    def test_same_named_playlists_at_the_top_of_both_drives_are_one_playlist_card_first(self):
+        self.song(self.card, "Card/01 Card.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        self.playlist(self.card, "Favorite Tracks.m3u", "Card/01 Card.flac")
+        self.playlist(self.internal, "favorite tracks.m3u", "Inside/01 Inside.flac")
+        self.playlist(self.internal, "Lists/Favorite Tracks.m3u", "../Inside/01 Inside.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        named = [(playlist.name, [model.tracks[index].path for index in playlist.tracks])
+                 for playlist in model.playlists]
+        self.assertEqual(sorted(named), sorted([
+            ("Favorite Tracks", ["Card/01 Card.flac", "\"/Inside/01 Inside.flac"]),
+            ("Favorite Tracks", ["\"/Inside/01 Inside.flac"])]))
+
+    def test_an_internal_favorite_list_joins_only_the_first_matching_card_one(self):
+        self.song(self.card, "Card/01 First.flac")
+        self.song(self.card, "Card/02 Second.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        self.playlist(self.card, "Favorite Tracks.m3u", "Card/01 First.flac")
+        self.playlist(self.card, "favorite tracks.m3u8", "Card/02 Second.flac")
+        self.playlist(self.internal, "FAVORITE TRACKS.m3u", "Inside/01 Inside.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        named = sorted((playlist.name, [model.tracks[index].path for index in playlist.tracks])
+                       for playlist in model.playlists)
+        self.assertEqual(named, [("Favorite Tracks", ["Card/01 First.flac",
+                                                      "\"/Inside/01 Inside.flac"]),
+                                 ("favorite tracks", ["Card/02 Second.flac"])])
+
+    def test_other_same_named_top_playlists_stay_separate(self):
+        self.song(self.card, "Card/01 First.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        self.playlist(self.card, "Road.m3u", "Card/01 First.flac")
+        self.playlist(self.internal, "Road.m3u", "Inside/01 Inside.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        named = sorted((playlist.name, [model.tracks[index].path for index in playlist.tracks])
+                       for playlist in model.playlists)
+        self.assertEqual(named, [("Road", ["\"/Inside/01 Inside.flac"]),
+                                 ("Road", ["Card/01 First.flac"])])
+    def test_a_parent_entry_cannot_leave_internal_storage_for_the_card(self):
+        self.song(self.card, "Song.flac")
+        self.song(self.internal, "Music/Song.flac")
+        self.playlist(self.internal, "Up.m3u", "../Song.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        up = next(playlist for playlist in model.playlists if playlist.name == "Up")
+        self.assertEqual([model.tracks[index].path for index in up.tracks], ["\"/Music/Song.flac"])
+
+    def test_a_card_folder_named_like_the_marker_is_refused(self):
+        marker = self.card / library_index.INTERNAL_MARKER
+        is_dir = Path.is_dir
+        with (mock.patch.object(Path, "is_dir", lambda path: path == marker or is_dir(path)),
+              self.assertRaisesRegex(ValueError, "marks internal storage")):
+            library_index.scan(self.card, self.internal)
+
+    def test_the_internal_folder_comes_before_a_card_folder_whose_key_is_also_empty(self):
+        self.song(self.card, " ́/01 Accent.flac")
+        self.song(self.internal, "Inside/01 Inside.flac")
+        tracks, playlists = self.scanned()
+        model = library_index.build_library(tracks, playlists)
+        root = model.folders[0]
+        self.assertEqual(model.folders[root.subfolders[0]].name, library_index.INTERNAL_MARKER)
