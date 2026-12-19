@@ -1,21 +1,7 @@
 <h1 align="center">Hello World</h1>
 <p align="center"><strong>SNOWSKY (FiiO) ECHO 全尺寸版开源固件 · Open firmware for the full-size SNOWSKY (FiiO) ECHO</strong><br>480 × 222 · Material 3 UI · Firmware 3.0.0</p>
-<p align="center">
-  <img src="https://img.shields.io/badge/firmware-GPL--3.0--or--later-blue" alt="Firmware: GPL-3.0-or-later">
-  <img src="https://img.shields.io/badge/image-HELLOWORLD.IMG-65d6b4" alt="Image: HELLOWORLD.IMG">
-  <img src="https://img.shields.io/badge/languages-7-7c6af7" alt="7 built-in languages">
-  <img src="https://img.shields.io/badge/author-he0llo-65d6b4" alt="Author: he0llo">
-</p>
 
 **Hello World** 是面向全尺寸 **SNOWSKY（FiiO）ECHO**（`480 × 222` / `222 × 480`，RKnano Cortex-M3 双核）的 Material 3 风格开源固件。在保留 Podium / EchoPod 底层音频解码、媒体库、USB DAC、蓝牙与电源管理架构的基础上，全面重构了交互体验、灵动岛、主页卡片、图片查看器与播放界面。
-
-| Home | Now Playing |
-|---|---|
-| ![Home](site/assets/screens/home.png) | ![Now Playing](site/assets/screens/now-playing.png) |
-| **音乐 / 更多 / 设置 侧边栏与可定制卡片** | **圆角封面、格式徽章、进度条与歌词** |
-
-*(Simulator captures, sample library.)*
-
 ---
 
 ## 核心特性 / Features
