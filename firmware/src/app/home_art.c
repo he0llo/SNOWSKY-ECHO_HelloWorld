@@ -1,10 +1,13 @@
 #include "home_art.h"
 
+#include "core/audio_visual.h"
 #include "core/deadline.h"
 #include "core/i18n.h"
 #include "core/strings.h"
 #include "gfx/image.h"
 #include "gfx/text.h"
+#include "hal/audio.h"
+#include "hal/storage.h"
 #include "settings/settings.h"
 #include "ui/icons.h"
 #include "ui/label.h"
@@ -110,9 +113,58 @@ static bool playing_album(const HomeArt *art, uint16_t *album)
     return true;
 }
 
+static uint8_t card_mode(const HomeArt *art)
+{
+    return art->settings != NULL ? art->settings->home_card_mode : HOME_CARD_SONG;
+}
+
+static void update_ring(HomeArt *art, uint32_t now_ms)
+{
+    art->ring_ms = now_ms;
+    AudioVisualBuffer buf = hal_audio_visual_buffer();
+    bool live = buf.words != NULL && buf.count >= HOME_RING_BARS &&
+                player_status(art->player).state == PLAYER_PLAYING;
+    uint32_t step = live ? buf.count / HOME_RING_BARS : 1u;
+    uint32_t phase = now_ms >> 7;
+    uint32_t pos = live ? buf.first % buf.frames : 0u;
+    for (uint32_t i = 0; i < HOME_RING_BARS; i++) {
+        uint32_t target = 18u + (((phase + i) & 7u) * 3u);
+        if (live) {
+            uint32_t sum = 0;
+            uint32_t limit = step < 8u ? step : 8u;
+            uint32_t p = pos;
+            for (uint32_t s = 0; s < limit; s++) {
+                int32_t m = (int16_t)(buf.words[p] & 0xFFFFu);
+                sum += (uint32_t)(m < 0 ? -m : m);
+                if (++p >= buf.frames) {
+                    p = 0;
+                }
+            }
+            pos += step;
+            while (pos >= buf.frames) {
+                pos -= buf.frames;
+            }
+            target = (sum >> 7) / limit;
+            if (target > 255u) {
+                target = 255u;
+            }
+        }
+        uint32_t cur = art->ring_bars[i];
+        art->ring_bars[i] =
+            (uint8_t)(target > cur ? (cur + target) >> 1 : (cur * 3u + target) >> 2);
+    }
+}
+
 void home_art_update(void *context, uint32_t now_ms)
 {
     HomeArt *art = context;
+    if (card_mode(art) == HOME_CARD_SPECTRUM) {
+        update_ring(art, now_ms);
+        return;
+    }
+    if (card_mode(art) == HOME_CARD_IMAGE) {
+        return;
+    }
     uint32_t count = album_count(art);
     art->has_album = count > 0;
     if (art->has_album) {
@@ -123,7 +175,6 @@ void home_art_update(void *context, uint32_t now_ms)
         } else {
             cycle(art, count, now_ms);
         }
-
     }
     update_metadata(art);
 }
@@ -352,9 +403,90 @@ static void paint_caption(const HomeArt *art, Canvas *canvas, const HomeCard *ca
               card->album, album, card->portrait);
 }
 
+static void load_custom_pic(HomeArt *art)
+{
+    if (art->pic_loaded || art->pic_tried || art->covers == NULL) {
+        return;
+    }
+    art->pic_tried = true;
+    HalFile file;
+    uint32_t magic = 0;
+    uint32_t bytes = COVER_FULL_PIXELS * (uint32_t)sizeof(Color);
+    if (!hal_file_open(&file, HOME_PIC_PATH)) {
+        return;
+    }
+    bool ok = file.size >= 4u + bytes && hal_file_read(file, 0, &magic, 4) &&
+              magic == 0x43495048u && hal_file_read(file, 4, art->covers->full, bytes);
+    hal_file_close(&file);
+    if (ok) {
+        art->covers->full_state = COVER_EMPTY;
+        art->pic_loaded = true;
+    }
+}
+
+static void draw_custom_pic(HomeArt *art, Canvas *canvas, Rect card)
+{
+    const Theme *theme = art->theme;
+    load_custom_pic(art);
+    if (art->pic_loaded && art->covers != NULL) {
+        Image image = {art->covers->full, COVER_FULL_SIZE, COVER_FULL_SIZE};
+        paint_scaled(canvas, &image, card);
+        md3_round_clear(canvas, card, MD3_SHAPE_LARGE, theme->colors.background);
+        return;
+    }
+    md3_fill(canvas, theme, card, MD3_SHAPE_LARGE, MD3_LEVEL_SURFACE_HIGH);
+    Rect icon = {card.x + (card.width - 36) / 2, card.y + (card.height - 36) / 2, 36, 36};
+    icon_draw(canvas, ICON_COVER_FLOW, icon,
+              (IconInk){md3_primary(theme), md3_on_surface_variant(theme)});
+}
+
+static void draw_ring_spectrum(const HomeArt *art, Canvas *canvas, Rect card)
+{
+    static const int8_t COS24[HOME_RING_BARS] = {
+        127, 123, 110, 90,  64,  33,  0,   -33, -64, -90, -110, -123,
+        -127, -123, -110, -90, -64, -33, 0,   33,  64,  90,  110,  123};
+    const Theme *theme = art->theme;
+    md3_fill(canvas, theme, card, MD3_SHAPE_LARGE, MD3_LEVEL_SURFACE_HIGH);
+    int cx = card.x + card.width / 2;
+    int cy = card.y + card.height / 2;
+    int outer = (card.width < card.height ? card.width : card.height) / 2 - 12;
+    int inner = outer * 46 / 100;
+    int span = outer - inner;
+    Color primary = md3_primary(theme);
+    Color alt = theme->colors.accent_alt;
+    for (int i = 0; i < HOME_RING_BARS; i++) {
+        int dx = COS24[i];
+        int dy = COS24[i < 6 ? i + 18 : i - 6];
+        int len = 4 + ((int)art->ring_bars[i] * span >> 8);
+        Color color = color_between(primary, alt, art->ring_bars[i], 255);
+        for (int r = inner; r <= inner + len; r += 2) {
+            canvas_fill_rect(canvas, (Rect){cx + (dx * r >> 7) - 1, cy + (dy * r >> 7) - 1, 3, 3},
+                             color);
+        }
+    }
+    int hub = inner * 2 - 6;
+    if (hub > 12) {
+        md3_fill(canvas, theme, (Rect){cx - hub / 2, cy - hub / 2, hub, hub}, MD3_SHAPE_FULL,
+                 MD3_LEVEL_SURFACE_CONTAINER);
+        int isize = hub / 2;
+        icon_draw(canvas, ICON_MUSIC, (Rect){cx - isize / 2, cy - isize / 2, isize, isize},
+                  (IconInk){primary, primary});
+    }
+}
+
 void home_art_draw(void *context, Canvas *canvas, Rect area)
 {
     HomeArt *art = context;
+    uint8_t mode = card_mode(art);
+    Rect card_area = inset_area(area, CARD_INSET);
+    if (mode == HOME_CARD_IMAGE) {
+        draw_custom_pic(art, canvas, card_area);
+        return;
+    }
+    if (mode == HOME_CARD_SPECTRUM) {
+        draw_ring_spectrum(art, canvas, card_area);
+        return;
+    }
     HomeCard card;
     layout_card(art, area, &card);
     md3_fill(canvas, art->theme, card.card, MD3_SHAPE_LARGE, MD3_LEVEL_SURFACE_HIGH);

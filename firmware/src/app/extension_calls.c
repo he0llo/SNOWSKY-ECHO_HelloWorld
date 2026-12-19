@@ -69,6 +69,15 @@ void wire_motion_draw(WireMotion *motion, Canvas *canvas, const Theme *theme, Re
     }
 }
 
+void dynamic_island_draw(const DynamicIsland *island, Canvas *canvas, const Theme *theme,
+                         const DynamicIslandView *view)
+{
+    const ExtensionModuleEntry *code = extension();
+    if (code != NULL) {
+        code->island_draw(island, canvas, theme, view);
+    }
+}
+
 bool hal_file_remove(const char *path)
 {
     const ExtensionModuleEntry *code = extension();

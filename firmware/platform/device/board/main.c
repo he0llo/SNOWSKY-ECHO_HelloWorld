@@ -431,6 +431,9 @@ __attribute__((optimize("no-reorder-blocks"))) void board_main(void)
     switch_off_when_empty(switch_off);
     app_start();
     update_check_loader_request();
+    if (!board_power_confirm_boot(!app_power_on_press(), app_charging())) {
+        app_enter_charging();
+    }
     debug_loop_boot(DEBUG_BOOT_APP);
     explain_missing_text();
     board_trial_report();

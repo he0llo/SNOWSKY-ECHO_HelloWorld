@@ -90,6 +90,7 @@ add_library(echo_app STATIC
     modules/playing_module.c
     modules/stage_module.c
     modules/format_module.c
+    modules/gallery_module.c
     artist_album.c
     player.c
     player_restore.c
@@ -133,6 +134,7 @@ add_library(echo_app STATIC
     screens/sound_shaping_screen.c
     screens/equalizer_browser.c
     screens/equalizer_plot.c
+    screens/gallery_screen.c
     screens/neon_art.c
     screens/playing_work.c
     screens/meter_now_playing.c
@@ -167,7 +169,7 @@ else()
 endif()
 target_include_directories(echo_app PUBLIC include PRIVATE .)
 target_link_libraries(echo_app
-    PUBLIC echo_core echo_gfx echo_ui echo_fonts echo_library echo_playback echo_settings echo_hal
+    PUBLIC echo_core echo_gfx echo_ui echo_fonts echo_library echo_playback echo_settings echo_hal echo_image
     PRIVATE echo_options echo_compact echo_lto
 )
 

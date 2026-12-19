@@ -21,7 +21,8 @@ typedef enum ScreenModule {
     SCREEN_MODULE_COUNT,
     SCREEN_MODULE_TRIAL = 15,
     SCREEN_MODULE_STAGE = 16,
-    SCREEN_MODULE_FORMAT = 17
+    SCREEN_MODULE_FORMAT = 17,
+    SCREEN_MODULE_GALLERY = 19,
 } ScreenModule;
 
 #define SCREEN_MODULE_MAGIC(module) (0x004D5344u | (uint32_t)(module) << 24)
@@ -46,6 +47,13 @@ void battery_follow(struct AppScreens *screens, HalBattery battery, uint32_t now
 
 #define SCREEN_MODULE_RELOADING_ENTRY(number, bind_fn, reload_fn)                                  \
     {SCREEN_MODULE_MAGIC(number), (bind_fn),   home_art_update, home_art_draw,                     \
+     language_use_module,         (reload_fn), battery_follow}
+
+#define SCREEN_MODULE_PLAIN_ENTRY(number, bind_fn)                                                 \
+    {SCREEN_MODULE_MAGIC(number), (bind_fn), NULL, NULL, language_use_module, NULL, battery_follow}
+
+#define SCREEN_MODULE_PLAIN_RELOADING_ENTRY(number, bind_fn, reload_fn)                            \
+    {SCREEN_MODULE_MAGIC(number), (bind_fn),   NULL,          NULL,                                \
      language_use_module,         (reload_fn), battery_follow}
 
 void screen_modules_prepare_home(struct AppScreens *screens);

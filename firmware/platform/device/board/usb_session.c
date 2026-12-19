@@ -157,7 +157,7 @@ static void prepare_luns(void)
     usb_card_prepare(&shared->internal.layout);
     MscLun luns[LUN_COUNT] = {
         {timed_read, NULL, internal, shared->internal.layout.volume_sectors, true,
-         shared->report.internal_ready, "Internal storage", &USB_CARD_STREAM},
+         shared->report.internal_ready, "HELLO WORLD", &USB_CARD_STREAM},
         {timed_read, NULL, sd, sd_sector_count(), true, card_ready, "SD card", &USB_CARD_STREAM},
     };
     for (uint8_t lun = 0; lun < LUN_COUNT; lun++) {

@@ -7,6 +7,7 @@
 #include "hal/clock.h"
 #include "hal/system.h"
 #include "standby.h"
+#include "ui/dynamic_island.h"
 #include "ui/screen.h"
 #include "ui/wire_figure.h"
 #include "ui/wire_motion.h"
@@ -26,6 +27,8 @@ typedef struct ExtensionModuleEntry {
     void (*motion_tick)(WireMotion *motion, uint32_t now_ms);
     Rect (*motion_fit)(Rect space);
     void (*motion_draw)(WireMotion *motion, Canvas *canvas, const Theme *theme, Rect space);
+    void (*island_draw)(const DynamicIsland *island, Canvas *canvas, const Theme *theme,
+                        const DynamicIslandView *view);
     void (*figure_draw)(Canvas *canvas, const Theme *theme, Rect area, WireFigureFrame frame);
     bool (*file_remove)(const char *path);
     void (*forget_time_file)(void);

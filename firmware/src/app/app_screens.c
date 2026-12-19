@@ -302,12 +302,12 @@ static void build_music(AppScreens *screens, AppScreensContext context)
         .tools_context = screens,
     };
     browse_pool_init(&screens->browse, browse);
-    static const IconId icons[MUSIC_ITEM_COUNT] = {
+    static const uint8_t icons[MUSIC_ITEM_COUNT] = {
         ICON_SEARCH, ICON_ALBUM,  ICON_ARTIST,      ICON_FAVORITE, ICON_PLAYLIST, ICON_FOLDER,
         ICON_COVER_FLOW, ICON_QUEUE, ICON_SONG, ICON_ALBUM_ARTIST, ICON_GENRE,    ICON_TAG};
     for (int index = 0; index < MUSIC_ITEM_COUNT; index++) {
         screens->music_items[index] = music_item(screens, context.store, index);
-        screens->music_items[index].icon = (uint8_t)icons[index];
+        screens->music_items[index].icon = icons[index];
     }
     screens->music_items[MUSIC_ITEM_COUNT] = shelf_item(screens, context, SPOKEN_AUDIOBOOK);
     screens->music_items[MUSIC_ITEM_COUNT].icon = ICON_AUDIOBOOK;
@@ -341,78 +341,93 @@ const HomeItem APP_HOME_ITEMS[HOME_ITEM_COUNT] = {{STR_MUSIC, ICON_MUSIC},
                                                   {STR_USB_MODE, ICON_USB},
                                                   {STR_CLOCK, ICON_TIMEOUT}};
 
-static void home_catalog(AppScreens *screens, MenuItem *items)
-{
-    AppScreensContext context = screens->context;
-    Screen *targets[HOME_ITEM_COUNT] = {&screens->music.screen,
-                                        NULL,
-                                        NULL,
-                                        &screens->modules.settings.settings.menu.screen,
-                                        &screens->now_playing.screen,
-                                        &screens->modules.playing.up_next.screen,
-                                        &screens->modules.views.mixtapes.screen,
-                                        &screens->modules.listening.listening.screen,
-                                        NULL,
-                                        &screens->modules.views.clock.screen};
-    for (int index = 0; index < HOME_ITEM_COUNT; index++) {
-        items[index] = app_screens_open_item(APP_HOME_ITEMS[index].label, targets[index]);
-    }
-    items[1] = shelf_item(screens, context, SPOKEN_AUDIOBOOK);
-    items[2] = shelf_item(screens, context, SPOKEN_PODCAST);
-    for (int index = 4; index <= 5; index++) {
-        items[index].shown = player_has_track;
-        items[index].shown_context = context.player;
-    }
-    items[8].select = open_usb_modes;
-    items[8].context = screens;
-    for (int index = 0; index < HOME_ITEM_COUNT; index++) {
-        items[index].icon = (uint8_t)APP_HOME_ITEMS[index].icon;
-    }
-}
-
-enum {
-    CATALOG_MUSIC = 0,
-    CATALOG_SETTINGS = 3
-};
-
 static ScreenAction open_more(void *context)
 {
     AppScreens *screens = context;
     return screen_action_push(&screens->more.screen);
 }
 
+Screen *app_screens_prepare_gallery(AppScreens *screens, bool pick_mode)
+{
+    screens->gallery_pick_mode = pick_mode;
+    screens->modules.gallery.gallery.viewing = false;
+    screens->modules.gallery.gallery.loaded = false;
+    screens->modules.gallery.gallery.dir_path[0] = '\0';
+    return &screens->modules.gallery.gallery.screen;
+}
+
+static ScreenAction open_gallery(void *context)
+{
+    return screen_action_push(app_screens_prepare_gallery(context, false));
+}
+
+static bool more_item_shown(const void *context)
+{
+    const uint8_t *slot = context;
+    uint8_t bit = *slot;
+    const AppScreens *screens = (const AppScreens *)(const void *)((const char *)(slot - bit) -
+                                                                   offsetof(AppScreens, more_slots));
+    if (screens->context.settings != NULL &&
+        (screens->context.settings->settings.more_hidden & (1u << bit)) != 0) {
+        return false;
+    }
+    if (bit <= MORE_ITEM_UP_NEXT) {
+        return player_has_track(screens->context.player);
+    }
+    return bit < MORE_ITEM_AUDIOBOOKS ||
+           screens->shelf_entries[bit - MORE_ITEM_AUDIOBOOKS].present;
+}
+
 int app_screens_arrange_home_items(AppScreens *screens)
 {
-    MenuItem items[HOME_ITEM_COUNT];
-    home_catalog(screens, items);
-    screens->home_items[0] = items[CATALOG_MUSIC];
+    screens->home_items[0] = app_screens_open_item(STR_MUSIC, &screens->music.screen);
+    screens->home_items[0].icon = ICON_MUSIC;
     screens->home_items[HOME_CHIP_MORE] = (MenuItem){.label = i18n_text(STR_MORE),
                                                      .select = open_more,
                                                      .context = screens,
                                                      .icon = ICON_HUB,
                                                      .opens = true};
-    screens->home_items[HOME_CHIP_COUNT - 1] = items[CATALOG_SETTINGS];
+    screens->home_items[HOME_CHIP_COUNT - 1] =
+        app_screens_open_item(STR_SETTINGS, &screens->modules.settings.settings.menu.screen);
+    screens->home_items[HOME_CHIP_COUNT - 1].icon = ICON_SETTINGS;
     return HOME_CHIP_COUNT;
 }
 
-
 static void build_more(AppScreens *screens)
 {
-    MenuItem items[HOME_ITEM_COUNT];
-    home_catalog(screens, items);
-    int count = 0;
-    for (int index = 0; index < HOME_ITEM_COUNT; index++) {
-        if (index != CATALOG_MUSIC && index != CATALOG_SETTINGS) {
-            screens->more_items[count++] = items[index];
-        }
+    static const uint8_t MAP[MORE_ITEM_COUNT] = {4, 5, 6, 7, 8, 9, 0xFFu, 1, 2};
+    AppScreensContext context = screens->context;
+    for (int index = 0; index < MORE_ITEM_COUNT; index++) {
+        HomeItem meta = MAP[index] < HOME_ITEM_COUNT ? APP_HOME_ITEMS[MAP[index]]
+                                                     : (HomeItem){STR_IMAGE_VIEWER, ICON_COVER_FLOW};
+        screens->more_items[index] = app_screens_open_item((StringId)meta.label, NULL);
+        screens->more_items[index].icon = meta.icon;
+        screens->more_slots[index] = (uint8_t)index;
+        screens->more_items[index].shown = more_item_shown;
+        screens->more_items[index].shown_context = &screens->more_slots[index];
     }
-    app_screens_build_menu(&screens->more, STR_MORE, screens->more_items, count,
-                           screens->context.theme);
+    screens->more_items[MORE_ITEM_NOW_PLAYING].context = &screens->now_playing.screen;
+    screens->more_items[MORE_ITEM_UP_NEXT].context = &screens->modules.playing.up_next.screen;
+    screens->more_items[MORE_ITEM_MIXTAPES].context = &screens->modules.views.mixtapes.screen;
+    screens->more_items[MORE_ITEM_LISTENING_STATS].context =
+        &screens->modules.listening.listening.screen;
+    screens->more_items[MORE_ITEM_USB_MODE].select = open_usb_modes;
+    screens->more_items[MORE_ITEM_USB_MODE].context = screens;
+    screens->more_items[MORE_ITEM_CLOCK].context = &screens->modules.views.clock.screen;
+    screens->more_items[MORE_ITEM_IMAGE_VIEWER].select = open_gallery;
+    screens->more_items[MORE_ITEM_IMAGE_VIEWER].context = screens;
+    for (int index = 0; index < SHELF_COUNT; index++) {
+        screens->more_items[MORE_ITEM_AUDIOBOOKS + index].select = open_browse;
+        screens->more_items[MORE_ITEM_AUDIOBOOKS + index].context = &screens->shelf_entries[index];
+    }
+    app_screens_build_menu(&screens->more, STR_MORE, screens->more_items, MORE_ITEM_COUNT,
+                           context.theme);
 }
 
 static void build_home(AppScreens *screens, AppScreensContext context)
 {
     home_art_init(&screens->home_art, context.covers, context.store, context.player, context.theme);
+    screens->home_art.settings = &context.settings->settings;
     MenuConfig home = {.title = i18n_text(STR_HOME),
                        .items = screens->home_items,
                        .item_count = app_screens_arrange_home_items(screens),
@@ -468,26 +483,19 @@ static int music_path(AppScreens *screens, int entry, Screen **path)
 
 int app_screens_start_path(AppScreens *screens, StartScreen start, Screen **path)
 {
-    switch (start) {
-    case START_MAIN_MENU:
-        return 0;
-    case START_NOW_PLAYING:
+    static const uint8_t MUSIC_START[] = {MUSIC_ALBUMS_ENTRY, MUSIC_ARTISTS_ENTRY,
+                                          MUSIC_FAVORITES_ENTRY, MUSIC_PLAYLISTS_ENTRY,
+                                          MUSIC_COVER_FLOW_ENTRY};
+    if (start == START_NOW_PLAYING) {
         if (!player_has_track(screens->context.player)) {
             return 0;
         }
         list_view_select(&screens->home.list, HOME_CHIP_MORE, 0);
         path[0] = &screens->now_playing.screen;
         return 1;
-    case START_ALBUMS:
-        return music_path(screens, MUSIC_ALBUMS_ENTRY, path);
-    case START_ARTISTS:
-        return music_path(screens, MUSIC_ARTISTS_ENTRY, path);
-    case START_FAVORITES:
-        return music_path(screens, MUSIC_FAVORITES_ENTRY, path);
-    case START_PLAYLISTS:
-        return music_path(screens, MUSIC_PLAYLISTS_ENTRY, path);
-    case START_COVER_FLOW:
-        return music_path(screens, MUSIC_COVER_FLOW_ENTRY, path);
+    }
+    if (start >= START_ALBUMS && start <= START_COVER_FLOW) {
+        return music_path(screens, MUSIC_START[start - START_ALBUMS], path);
     }
     return 0;
 }

@@ -3,6 +3,8 @@ add_library(echo_ui STATIC
     choice_screen.c
     confirm_screen.c
     cover_flow.c
+    dynamic_island.c
+    dynamic_island_state.c
     fade.c
     footer_hints.c
     slide.c

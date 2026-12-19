@@ -14,6 +14,7 @@
 
 enum {
     DAC_DISCHARGE_MS = 1000,
+    POWER_ON_HOLD_MS = 1200,
     USB_SOURCE_BATTERY = 1,
     USB_SOURCE_CABLE = 2
 };
@@ -25,6 +26,7 @@ static const GpioPin CHARGE_STATUS = {2, 3};
 static bool charge_status_ready;
 static HalPowerHold boot_hold;
 static bool usb_start;
+static volatile bool boot_power_released;
 
 CORE_COLD void board_power_hold(void)
 {
@@ -38,8 +40,44 @@ CORE_COLD void board_power_hold(void)
     register_write(GRF_PORT2_LOW_PULL, POWER_KEY_PULL_OFF);
     boot_hold.usb_power = usb_vbus_present();
     boot_hold.key_down = gpio_read(POWER_KEY);
+    boot_power_released = !boot_hold.key_down;
     bool held_by_key = boot_hold.output && boot_hold.high;
     usb_start = boot_hold.usb_power && !boot_hold.key_down && !held_by_key;
+}
+
+void board_power_observe_boot_key(void)
+{
+    if (!gpio_read(POWER_KEY)) {
+        boot_power_released = true;
+    }
+}
+
+static bool reject_short_boot_press(void)
+{
+    if (usb_vbus_present()) {
+        return false;
+    }
+    board_power_cut();
+    return false;
+}
+
+CORE_SEAM CORE_COLD bool board_power_confirm_boot(bool require_hold, bool charging)
+{
+    if (!require_hold || charging || (boot_hold.output && boot_hold.high) ||
+        board_start_after_loader()) {
+        return true;
+    }
+    while (!deadline_reached(hal_clock_milliseconds(), POWER_ON_HOLD_MS)) {
+        board_watchdog_kick();
+        if (boot_power_released || !board_power_key_down()) {
+            return reject_short_boot_press();
+        }
+        board_profile_wait();
+    }
+    if (boot_power_released || !board_power_key_down()) {
+        return reject_short_boot_press();
+    }
+    return true;
 }
 
 typedef struct PowerSupply {

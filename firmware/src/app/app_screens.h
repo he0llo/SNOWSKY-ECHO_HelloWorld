@@ -24,6 +24,7 @@
 #include "screens/cassette_flip_screen.h"
 #include "screens/clock_screen.h"
 #include "screens/cover_flow_screen.h"
+#include "screens/gallery_screen.h"
 #include "screens/key_test_screen.h"
 #include "screens/listening_screen.h"
 #include "screens/lyrics_screen.h"
@@ -45,7 +46,7 @@ enum {
     HOME_ITEM_COUNT = SETTINGS_HOME_ITEM_COUNT,
     HOME_CHIP_COUNT = 3,
     HOME_CHIP_MORE = 1,
-    MORE_ITEM_COUNT = HOME_ITEM_COUNT - 2,
+    MORE_ITEM_COUNT = SETTINGS_MORE_ITEM_COUNT,
     SHELF_COUNT = 2,
     MUSIC_ITEM_COUNT = 12,
     MUSIC_MENU_ITEM_COUNT = MUSIC_ITEM_COUNT + 2,
@@ -170,6 +171,10 @@ typedef struct LibraryModuleScreens {
     DiscoveryScreen discovery;
 } LibraryModuleScreens;
 
+typedef struct GalleryModuleScreens {
+    GalleryScreen gallery;
+} GalleryModuleScreens;
+
 typedef struct AppModuleScreens {
     PlayingModuleScreens playing;
     EqualizerUi equalizer;
@@ -178,6 +183,7 @@ typedef struct AppModuleScreens {
     ProfileModuleScreens listening;
     LibraryModuleScreens library;
     FormatModuleScreens format;
+    GalleryModuleScreens gallery;
 } AppModuleScreens;
 
 typedef struct AppScreens {
@@ -198,6 +204,8 @@ typedef struct AppScreens {
     Core1AccelOption core1_accel;
     MenuItem home_items[HOME_ITEM_COUNT];
     MenuItem more_items[MORE_ITEM_COUNT];
+    uint8_t more_slots[MORE_ITEM_COUNT];
+    bool gallery_pick_mode;
     HomeArt home_art;
     MenuItem music_items[MUSIC_MENU_ITEM_COUNT];
     HighRamOption high_ram;
@@ -206,8 +214,8 @@ typedef struct AppScreens {
 } AppScreens;
 
 typedef struct HomeItem {
-    StringId label;
-    IconId icon;
+    uint16_t label;
+    uint8_t icon;
 } HomeItem;
 
 extern const HomeItem APP_HOME_ITEMS[HOME_ITEM_COUNT];
@@ -215,6 +223,7 @@ extern const HomeItem APP_HOME_ITEMS[HOME_ITEM_COUNT];
 Screen *app_screens_init(AppScreens *screens, AppScreensContext context);
 int app_screens_arrange_home_items(AppScreens *screens);
 Screen *app_screens_usb_modes(AppScreens *screens, bool prompt);
+Screen *app_screens_prepare_gallery(AppScreens *screens, bool pick_mode);
 MenuItem app_screens_open_item(StringId label, Screen *target);
 Screen *app_screens_build_menu(MenuScreen *menu, StringId title, const MenuItem *items, int count,
                                const Theme *theme);

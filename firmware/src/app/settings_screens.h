@@ -8,6 +8,7 @@
 #include "equalizer_presets.h"
 #include "headphone_editor.h"
 #include "hidden_tracks.h"
+#include "home_art.h"
 #include "language.h"
 #include "language_picker.h"
 #include "player.h"
@@ -32,6 +33,7 @@ enum {
     SETTINGS_SAFE_VOLUME_OPTIONS = 6,
     SETTINGS_STATUS_CHOICE = 20,
     SETTINGS_STATUS_COUNT = 6,
+    SETTINGS_HOME_SUB_COUNT = 3,
     SETTINGS_STANDBY_CHOICE = SETTINGS_MAIN_CHOICE_COUNT + 5,
     SETTINGS_NOW_PLAYING_CHOICE = SETTINGS_CHOICE_COUNT - 1,
     SETTINGS_LANGUAGE_CHOICE = 10,
@@ -106,6 +108,9 @@ typedef struct SettingsContext {
     Screen *card_format;
     EqualizerPresets *presets;
     LanguageList *languages;
+    Screen *(*pick_home_picture)(void *context);
+    void *app_screens;
+    HomeArt *home_art;
     char message[SETTINGS_MESSAGE_CAPACITY];
 } SettingsContext;
 
@@ -142,10 +147,12 @@ struct SettingsScreens {
     union {
         MenuScreen status_menu;
         MenuScreen backup_menu;
+        MenuScreen home_menu;
     };
     union {
         MenuItem status_items[SETTINGS_STATUS_COUNT];
         MenuItem backup_items[USER_STATE_BACKUPS];
+        MenuItem home_items[SETTINGS_HOME_SUB_COUNT];
     };
     UserStateList backups;
     union {
@@ -154,6 +161,11 @@ struct SettingsScreens {
         HiddenTracksChoice hidden;
         PlugChooser plug;
         LanguagePicker language;
+        struct {
+            MenuScreen menu;
+            MenuItem items[SETTINGS_MORE_ITEM_COUNT];
+            uint8_t slots[SETTINGS_MORE_ITEM_COUNT];
+        } more;
     };
     ButtonSettings buttons;
     VolumeScreen volume;

@@ -7,17 +7,22 @@
 #include "gfx/canvas.h"
 #include "library_store.h"
 #include "player.h"
+#include "settings/settings.h"
 #include "ui/theme.h"
 
 enum {
-    HOME_ART_CYCLE_MS = 5000
+    HOME_ART_CYCLE_MS = 5000,
+    HOME_RING_BARS = 24
 };
+
+extern const char HOME_PIC_PATH[];
 
 typedef struct HomeArt {
     CoverCache *covers;
     const LibraryStore *store;
     Player *player;
     const Theme *theme;
+    const Settings *settings;
     bool cycling;
     bool has_album;
     uint16_t album;
@@ -29,6 +34,10 @@ typedef struct HomeArt {
     bool tracked;
     uint16_t cover_album;
     bool cover_tried;
+    bool pic_loaded;
+    bool pic_tried;
+    uint8_t ring_bars[HOME_RING_BARS];
+    uint32_t ring_ms;
     char title[96];
     char artist[96];
     char album_name[96];

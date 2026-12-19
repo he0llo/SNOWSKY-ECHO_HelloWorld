@@ -32,7 +32,7 @@ static void reload(AppScreens *screens)
 }
 
 const ParametricModuleEntry EQUALIZER_MODULE_ENTRY = {
-    .module = SCREEN_MODULE_RELOADING_ENTRY(SCREEN_MODULE_EQUALIZER, bind, reload),
+    .module = SCREEN_MODULE_PLAIN_RELOADING_ENTRY(SCREEN_MODULE_EQUALIZER, bind, reload),
     .load = parametric_store_read,
     .matching = parametric_store_slot,
     .music_walk = music_walk_run};

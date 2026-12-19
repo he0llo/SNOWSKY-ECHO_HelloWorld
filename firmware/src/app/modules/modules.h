@@ -68,4 +68,6 @@ typedef struct LibraryModuleEntry {
 
 extern const LibraryModuleEntry LIBRARY_MODULE_ENTRY;
 
+extern const ScreenModuleEntry GALLERY_MODULE_ENTRY;
+
 extern const ParametricModuleEntry EQUALIZER_MODULE_ENTRY;

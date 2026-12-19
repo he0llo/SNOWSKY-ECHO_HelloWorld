@@ -43,7 +43,8 @@ platform/device/board/usb_session.c: "0123456789ABCDEF"
 platform/device/board/usb_session.c: "USB "
 
 # Drive names the computer reads over USB; the player never draws them.
-platform/device/board/usb_session.c: "Internal storage"
+platform/device/board/trial_boot_module.c: "HELLO WORLD"
+platform/device/board/usb_session.c: "HELLO WORLD"
 platform/device/board/usb_session.c: "SD card"
 
 # File names, paths and file contents.
@@ -81,6 +82,11 @@ src/app/bluetooth_store.c: "/bluetooth.bin"
 src/app/settings_store.c: "/eq_slots.bin"
 src/app/headphone_store_path.c: "/headphones.bin"
 src/app/cover_cache.c: "/covers.bin"
+src/app/home_art_init.c: "/home_pic.bin"
+src/app/screens/gallery_screen.c: ".bmp"
+src/app/screens/gallery_screen.c: ".jpeg"
+src/app/screens/gallery_screen.c: ".jpg"
+src/app/screens/gallery_screen.c: ".png"
 src/app/extra_font.c: "/fonts/extra.font"
 src/app/missing_fonts.c: "/fonts/missing.txt"
 src/app/missing_fonts.c: "/fonts/missing.count"
@@ -241,7 +247,6 @@ src/settings/parametric_import.c: "PREAMP"
 src/app/screens/moments_screen.c: "/moments.bin"
 
 # FiiO's stock internal volume label; module 15 renames it to the firmware name at start-up.
-platform/device/board/trial_boot_module.c: "ECHO"
 
 
 # Private state file names and backup paths, never shown on screen.

@@ -9,6 +9,11 @@
 #include "hal/clock.h"
 #include "language_source.h"
 
+static Screen *pick_home_picture(void *context)
+{
+    return app_screens_prepare_gallery(context, true);
+}
+
 static void bind(AppScreens *screens)
 {
     const AppScreensContext *context = &screens->context;
@@ -31,6 +36,9 @@ static void bind(AppScreens *screens)
         .library = context->store,
         .bluetooth = &own->bluetooth,
         .theme = context->styled_theme,
+        .pick_home_picture = pick_home_picture,
+        .app_screens = screens,
+        .home_art = &screens->home_art,
     };
     bluetooth_screen_init(&own->bluetooth, context->bluetooth, context->theme);
     own->bluetooth.player = context->player;
@@ -93,9 +101,9 @@ static void reload(AppScreens *screens)
 
 const SettingsModuleEntry SETTINGS_MODULE_ENTRY = {
 #ifdef ECHO_DEVICE_OVERLAYS
-    .module = SCREEN_MODULE_RELOADING_ENTRY(SCREEN_MODULE_SETTINGS, bind, reload),
+    .module = SCREEN_MODULE_PLAIN_RELOADING_ENTRY(SCREEN_MODULE_SETTINGS, bind, reload),
 #else
-    .module = SCREEN_MODULE_ENTRY(SCREEN_MODULE_SETTINGS, bind),
+    .module = SCREEN_MODULE_PLAIN_ENTRY(SCREEN_MODULE_SETTINGS, bind),
 #endif
     .menu_hold = menu_hold,
     .language_row = language_row,

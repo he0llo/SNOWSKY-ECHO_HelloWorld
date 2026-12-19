@@ -998,4 +998,13 @@ static const char *const STRINGS_ENGLISH[STRING_COUNT] = {
     [STR_BUTTON_HEADSET_VOL_HOLD] = "Headset Vol hold",
     [STR_BUTTON_SKIP_TRACKS] = "Skip tracks",
     [STR_BUTTON_REPEAT_VOLUME] = "Repeat volume",
+    [STR_IMAGE_VIEWER] = "Image viewer",
+    [STR_HOME_CARD] = "Home card",
+    [STR_HOME_CARD_SONG] = "Song details",
+    [STR_HOME_CARD_IMAGE] = "Picture",
+    [STR_HOME_CARD_SPECTRUM] = "Ring spectrum",
+    [STR_HOME_PICTURE] = "Home picture",
+    [STR_MORE_ITEMS] = "More menu",
+    [STR_SET_HOME_PICTURE] = "Set as home picture",
+    [STR_NO_IMAGES] = "No images",
 };

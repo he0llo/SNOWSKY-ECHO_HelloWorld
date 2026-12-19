@@ -22,6 +22,7 @@ const ExtensionModuleEntry EXTENSION_MODULE_ENTRY = {
     .motion_tick = wire_motion_tick,
     .motion_fit = wire_motion_fit,
     .motion_draw = wire_motion_draw,
+    .island_draw = dynamic_island_draw,
     .figure_draw = wire_figure_draw,
     .file_remove = hal_file_remove,
     .clock_set = hal_clock_set_wall,

@@ -177,7 +177,7 @@ class Machine:
         self._adc_key_value = ADC_NO_KEY
         self._adc_battery_value = ADC_BATTERY_4000_MV
         self._power_key_pressed_at_ms = 0
-        self._power_key_released_at_ms = 300
+        self._power_key_released_at_ms = 1400
         self._card_present = False
         self._balanced_plugged = False
         self.gpio_log = []

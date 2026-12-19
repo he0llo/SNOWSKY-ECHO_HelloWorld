@@ -469,20 +469,19 @@ static bool touches(const Canvas *canvas, Rect area)
 static void draw_stage(const NowPlayingScreen *now_playing, Canvas *canvas, bool artwork, Rect art)
 {
     const Theme *theme = now_playing->config.theme;
-    if (!artwork) {
-        canvas_fill_gradient(canvas, theme_content_area(theme), theme->colors.backdrop_top,
-                             theme->colors.backdrop_bottom);
-    }
-    neon_art_plate(canvas, (Rect){art.x - ART_PLATE, art.y - ART_PLATE, art.width + 2 * ART_PLATE,
-                                  art.height + 2 * ART_PLATE},
-                   md3_surface(theme, MD3_LEVEL_SURFACE_HIGH));
+    (void)artwork;
+    Rect outer = {art.x - ART_PLATE, art.y - ART_PLATE, art.width + 2 * ART_PLATE,
+                  art.height + 2 * ART_PLATE};
+    Rect inner = {outer.x + 1, outer.y + 1, outer.width - 2, outer.height - 2};
+    md3_fill_color(canvas, outer, MD3_SHAPE_LARGE, md3_surface(theme, MD3_LEVEL_SURFACE_HIGHEST));
+    md3_fill_color(canvas, inner, MD3_SHAPE_LARGE, md3_surface(theme, MD3_LEVEL_SURFACE_CONTAINER));
 }
 
 static bool draw_photo(const NowPlayingScreen *now_playing, Canvas *canvas, Rect art)
 {
     const CoverCache *covers = now_playing->config.covers;
     Image image;
-    if (covers == NULL || edge_to_edge(now_playing) ||
+    if (covers == NULL ||
         cover_cache_full(covers, now_playing->cover_album, &image) != COVER_LOADED) {
         return false;
     }
@@ -493,13 +492,23 @@ static bool draw_photo(const NowPlayingScreen *now_playing, Canvas *canvas, Rect
 static void draw_art(const NowPlayingScreen *now_playing, Canvas *canvas, bool artwork, Rect art)
 {
     const Theme *theme = now_playing->config.theme;
-    if (!edge_to_edge(now_playing)) {
+    bool bleed = edge_to_edge(now_playing);
+    if (!bleed) {
         draw_stage(now_playing, canvas, artwork, art);
     }
     if (draw_photo(now_playing, canvas, art)) {
+        if (!bleed) {
+            md3_round_clear(canvas, art, MD3_SHAPE_MEDIUM,
+                            md3_surface(theme, MD3_LEVEL_SURFACE_CONTAINER));
+        }
         return;
     }
-    canvas_fill_rect(canvas, art, theme->colors.backdrop_top);
+    Color well = bleed ? theme->colors.backdrop_top : md3_surface(theme, MD3_LEVEL_SURFACE_LOW);
+    if (bleed) {
+        canvas_fill_rect(canvas, art, well);
+    } else {
+        md3_fill_color(canvas, art, MD3_SHAPE_MEDIUM, well);
+    }
     Rect tape = {art.x + (art.width - CASSETTE_WIDTH) / 2,
                  art.y + (art.height - CASSETTE_HEIGHT) / 2, CASSETTE_WIDTH, CASSETTE_HEIGHT};
     watch_position(now_playing, MARQUEE_BAND_TAPE, tape);
@@ -583,6 +592,30 @@ static void draw_names(ColumnFlow *flow)
     flow_text(flow, (TextStyle){album, theme->colors.text_secondary, false}, now_playing->album, 1);
 }
 
+static void flow_pill(ColumnFlow *flow, const Theme *theme, const char *text)
+{
+    if (text[0] == '\0') {
+        return;
+    }
+    const Font *font = theme->fonts.small;
+    int line = font_line_height(font);
+    int pill_h = line + 4;
+    if (pill_h > flow->area.height) {
+        flow_text(flow, (TextStyle){font, theme->colors.text_secondary, false}, text, 1);
+        return;
+    }
+    int tw = text_width(font, text);
+    int pw = tw + 14;
+    if (pw > flow->area.width) {
+        pw = flow->area.width;
+    }
+    Rect pill = {flow->area.x, flow->area.y + 1, pw, pill_h};
+    md3_fill(flow->canvas, theme, pill, MD3_SHAPE_FULL, MD3_LEVEL_SURFACE_HIGH);
+    label_draw(flow->canvas, (TextStyle){font, md3_primary(theme), false},
+               (Label){{pill.x + 7, pill.y + 2, pill.width - 14, line}, text});
+    flow_skip(flow, pill_h + 1);
+}
+
 static void draw_format(ColumnFlow *flow)
 {
     const NowPlayingScreen *now_playing = flow->screen;
@@ -590,12 +623,16 @@ static void draw_format(ColumnFlow *flow)
     TextStyle style = {theme->fonts.small, theme->colors.text_secondary, false};
     char text[STATUS_CAPACITY];
     now_playing_format_text(&now_playing->status, text, sizeof text, NOW_PLAYING_FORMAT_ALL);
-    if (text_width(style.font, text) <= flow->area.width) {
-        flow_text(flow, style, text, 1);
+    if (text_width(style.font, text) + 14 <= flow->area.width) {
+        flow_pill(flow, theme, text);
         return;
     }
     now_playing_format_text(&now_playing->status, text, sizeof text, NOW_PLAYING_FORMAT_STREAM);
-    flow_text(flow, style, text, 1);
+    if (text_width(style.font, text) + 14 <= flow->area.width) {
+        flow_pill(flow, theme, text);
+    } else {
+        flow_text(flow, style, text, 1);
+    }
     now_playing_format_text(&now_playing->status, text, sizeof text, NOW_PLAYING_FORMAT_BITRATE);
     flow_text(flow, style, text, 1);
 }
@@ -619,18 +656,18 @@ static void draw_progress(const NowPlayingScreen *now_playing, Canvas *canvas, R
                                                      now_playing->status.duration_ms, bar.width);
     Color fill = volume ? theme->colors.accent_alt : theme->colors.accent;
     watch_position(now_playing, MARQUEE_BAND_TIME,
-                   (Rect){bar.x, bar.y - 3, bar.width, bar.height + 6});
-    md3_fill_color(canvas, bar, MD3_SHAPE_FULL, md3_surface(theme, MD3_LEVEL_SURFACE_HIGH));
+                   (Rect){bar.x, bar.y - 4, bar.width, bar.height + 8});
+    md3_fill_color(canvas, bar, MD3_SHAPE_FULL, md3_surface(theme, MD3_LEVEL_SURFACE_HIGHEST));
     if (filled > 0) {
         int wide = filled < bar.height ? bar.height : filled;
         md3_fill_color(canvas, (Rect){bar.x, bar.y, wide, bar.height}, MD3_SHAPE_FULL, fill);
     }
-    int knob = bar.height + 6;
+    int knob = bar.height + 7;
     int left = bar.x + filled - knob / 2;
     left = left < bar.x ? bar.x : left;
     left = left > bar.x + bar.width - knob ? bar.x + bar.width - knob : left;
     Rect ring = {left, bar.y + bar.height / 2 - knob / 2, knob, knob};
-    md3_fill_color(canvas, ring, MD3_SHAPE_FULL, theme->colors.background);
+    md3_fill_color(canvas, ring, MD3_SHAPE_FULL, md3_primary_container(theme));
     md3_fill_color(canvas, (Rect){ring.x + 2, ring.y + 2, knob - 4, knob - 4}, MD3_SHAPE_FULL,
                    fill);
 }
@@ -662,9 +699,12 @@ static void draw_place(const NowPlayingScreen *now_playing, Canvas *canvas, Text
     int center = text_width(style.font, place);
     int offset = (area.width - center) / 2;
     int pad = now_playing->config.theme->metrics.padding;
-    int left_edge = TRANSPORT_ICON + TRANSPORT_GAP + pad + text_width(style.font, left);
-    int right_edge = area.width - pad - text_width(style.font, right);
+    int left_edge = TRANSPORT_ICON + TRANSPORT_GAP + pad + text_width(style.font, left) + 8;
+    int right_edge = area.width - pad - text_width(style.font, right) - 8;
     if (left_edge <= offset && offset + center <= right_edge) {
+        const Theme *theme = now_playing->config.theme;
+        Rect pill = {area.x + offset - 6, area.y + 1, center + 12, area.height - 2};
+        md3_fill(canvas, theme, pill, MD3_SHAPE_FULL, MD3_LEVEL_SURFACE_HIGH);
         label_draw(canvas, style,
                    (Label){.area = {area.x + offset, area.y, center, area.height}, .text = place});
     }
@@ -696,12 +736,16 @@ static void draw_times(const NowPlayingScreen *now_playing, Canvas *canvas, Rect
     if (!preview && !volume) {
         draw_place(now_playing, canvas, style, area, left, right);
     }
-    Rect icon = {area.x, area.y + (area.height - TRANSPORT_ICON) / 2, TRANSPORT_ICON,
-                 TRANSPORT_ICON};
+    int disc = area.height < 18 ? area.height : 18;
+    Rect badge = {area.x, area.y + (area.height - disc) / 2, disc, disc};
+    md3_fill_color(canvas, badge, MD3_SHAPE_FULL, md3_primary_container(theme));
+    Rect icon = {badge.x + (disc - TRANSPORT_ICON) / 2, badge.y + (disc - TRANSPORT_ICON) / 2,
+                 TRANSPORT_ICON, TRANSPORT_ICON};
     IconId state = now_playing->status.state == PLAYER_PAUSED ? ICON_PAUSE : ICON_PLAY;
-    icon_draw(canvas, state, icon, (IconInk){theme->colors.accent, theme->colors.accent});
-    Rect text = {area.x + TRANSPORT_ICON + TRANSPORT_GAP, area.y,
-                 area.width - TRANSPORT_ICON - TRANSPORT_GAP, area.height};
+    Color ink = md3_primary(theme);
+    icon_draw(canvas, state, icon, (IconInk){ink, ink});
+    Rect text = {area.x + disc + TRANSPORT_GAP, area.y, area.width - disc - TRANSPORT_GAP,
+                 area.height};
     label_draw(canvas, style, (Label){.area = text, .text = left});
     style.color = preview ? theme->colors.accent : style.color;
     draw_aligned(canvas, style, area, right, 2);
@@ -799,8 +843,11 @@ static void draw_badge(const NowPlayingScreen *now_playing, Canvas *canvas, Rect
         return;
     }
     const Theme *theme = now_playing->config.theme;
-    Color ink = theme->colors.text;
-    canvas_fill_rect(canvas, centred(art, BADGE_SIZE), theme->colors.background);
+    Rect outer = centred(art, BADGE_SIZE);
+    Rect inner = {outer.x + 1, outer.y + 1, outer.width - 2, outer.height - 2};
+    md3_fill_color(canvas, outer, MD3_SHAPE_FULL, md3_primary(theme));
+    md3_fill_color(canvas, inner, MD3_SHAPE_FULL, md3_primary_container(theme));
+    Color ink = md3_on_primary_container(theme);
     icon_draw(canvas, (IconId)BADGE_ICONS[feedback], centred(art, BADGE_ICON_SIZE),
               (IconInk){ink, ink});
 }
@@ -863,7 +910,8 @@ static void draw(void *context, Canvas *canvas)
     }
     bool artwork = !bleed && theme_art_draw(theme, canvas, THEME_ART_NOW_PLAYING, content);
     if (!artwork && !full) {
-        canvas_fill_rect(canvas, content, theme->colors.background);
+        canvas_fill_gradient(canvas, content, theme->colors.backdrop_top,
+                             theme->colors.backdrop_bottom);
     }
     int lift = full ? 0 : now_playing_title_lift(theme);
     if (!full) {
@@ -891,9 +939,16 @@ static void draw(void *context, Canvas *canvas)
         draw_art(now_playing, canvas, artwork, frame.art);
     }
     if (bleed) {
+        Rect panel = theme_is_portrait(theme)
+                         ? (Rect){0, frame.art.height, theme->metrics.screen_width,
+                                  theme->metrics.screen_height - frame.art.height}
+                         : (Rect){frame.art.width, 0, theme->metrics.screen_width - frame.art.width,
+                                  theme->metrics.screen_height};
+        canvas_fill_gradient(canvas, panel, theme->colors.backdrop_top,
+                             theme->colors.backdrop_bottom);
         Rect seam = theme_is_portrait(theme) ? (Rect){0, frame.art.height, frame.art.width, 1}
                                              : (Rect){frame.art.width, 0, 1, frame.art.height};
-        canvas_fill_rect(canvas, seam, md3_surface(theme, MD3_LEVEL_SURFACE_HIGH));
+        canvas_fill_rect(canvas, seam, md3_primary_container(theme));
     }
     if (lift > 0) {
         draw_title(theme, canvas, lift);

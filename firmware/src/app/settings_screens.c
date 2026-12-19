@@ -1229,6 +1229,116 @@ static ScreenAction open_status_bar(void *context)
     return screen_action_push(&screens->status_menu.screen);
 }
 
+static const StringId HOME_CARD_OPTIONS[HOME_CARD_MODE_COUNT] = {
+    STR_HOME_CARD_SONG, STR_HOME_CARD_IMAGE, STR_HOME_CARD_SPECTRUM};
+
+static const StringId MORE_ITEM_LABELS[SETTINGS_MORE_ITEM_COUNT] = {
+    STR_NOW_PLAYING, STR_UP_NEXT,      STR_MIXTAPES,   STR_LISTENING_STATS, STR_USB_MODE,
+    STR_CLOCK,       STR_IMAGE_VIEWER, STR_AUDIOBOOKS, STR_PODCASTS};
+
+static const char *home_card_value(const void *context)
+{
+    const SettingsScreens *screens = context;
+    uint8_t mode = screens->context.store->settings.home_card_mode;
+    return i18n_text(HOME_CARD_OPTIONS[mode < HOME_CARD_MODE_COUNT ? mode : 0]);
+}
+
+static ScreenAction cycle_home_card(void *context)
+{
+    SettingsScreens *screens = context;
+    Settings next;
+    settings_action_candidate(&screens->context, &next);
+    next.home_card_mode = (uint8_t)((next.home_card_mode + 1u) % HOME_CARD_MODE_COUNT);
+    if (settings_action_publish(&screens->context, &next) && screens->context.home_art != NULL) {
+        screens->context.home_art->pic_loaded = false;
+        screens->context.home_art->pic_tried = false;
+    }
+    return screen_action_none();
+}
+
+static ScreenAction open_home_picture(void *context)
+{
+    SettingsScreens *screens = context;
+    if (screens->context.pick_home_picture == NULL) {
+        return screen_action_none();
+    }
+    return screen_action_push(screens->context.pick_home_picture(screens->context.app_screens));
+}
+
+static SettingsScreens *more_slot_owner(const uint8_t *slot)
+{
+    return (SettingsScreens *)(void *)((char *)(uintptr_t)(slot - *slot) -
+                                       offsetof(SettingsScreens, more.slots));
+}
+
+static const char *more_toggle_value(const void *context)
+{
+    const uint8_t *slot = context;
+    const SettingsScreens *screens = more_slot_owner(slot);
+    bool shown = (screens->context.store->settings.more_hidden & (1u << *slot)) == 0;
+    return i18n_text(shown ? STR_ON : STR_OFF);
+}
+
+static ScreenAction toggle_more_item(void *context)
+{
+    const uint8_t *slot = context;
+    SettingsScreens *screens = more_slot_owner(slot);
+    Settings next;
+    settings_action_candidate(&screens->context, &next);
+    next.more_hidden ^= (uint16_t)(1u << *slot);
+    settings_action_publish(&screens->context, &next);
+    return screen_action_none();
+}
+
+static ScreenAction push_sub_menu(MenuScreen *menu, StringId title, const MenuItem *items,
+                                  int count, const Theme *theme)
+{
+    MenuConfig config = {
+        .title = i18n_text(title), .items = items, .item_count = count, .theme = theme,
+        .detail_below = true};
+    return screen_action_push(menu_screen_init(menu, config));
+}
+
+static ScreenAction open_more_settings(void *context)
+{
+    SettingsScreens *screens = context;
+    screens->choice_preview = STRING_COUNT;
+    for (int index = 0; index < SETTINGS_MORE_ITEM_COUNT; index++) {
+        screens->more.slots[index] = (uint8_t)index;
+        screens->more.items[index] = (MenuItem){.label = i18n_text(MORE_ITEM_LABELS[index]),
+                                                .select = toggle_more_item,
+                                                .context = &screens->more.slots[index],
+                                                .value = more_toggle_value};
+    }
+    return push_sub_menu(&screens->more.menu, STR_MORE_ITEMS, screens->more.items,
+                         SETTINGS_MORE_ITEM_COUNT, screens->theme);
+}
+
+static ScreenAction open_home_settings(void *context)
+{
+    typedef struct HomeRow {
+        StringId label;
+        ScreenAction (*select)(void *);
+        const char *(*value)(const void *);
+        bool opens;
+    } HomeRow;
+    static const HomeRow ROWS[SETTINGS_HOME_SUB_COUNT] = {
+        {STR_HOME_CARD, cycle_home_card, home_card_value, false},
+        {STR_HOME_PICTURE, open_home_picture, NULL, true},
+        {STR_MORE_ITEMS, open_more_settings, NULL, true},
+    };
+    SettingsScreens *screens = context;
+    for (int index = 0; index < SETTINGS_HOME_SUB_COUNT; index++) {
+        screens->home_items[index] = (MenuItem){.label = i18n_text(ROWS[index].label),
+                                                .select = ROWS[index].select,
+                                                .context = screens,
+                                                .value = ROWS[index].value,
+                                                .opens = ROWS[index].opens};
+    }
+    return push_sub_menu(&screens->home_menu, STR_HOME_SCREEN, screens->home_items,
+                         SETTINGS_HOME_SUB_COUNT, screens->theme);
+}
+
 enum {
     ROW_SPECIAL = 0xFFu,
     LIST_GROUPS = SETTINGS_GROUP_LIBRARY + 1
@@ -1320,12 +1430,8 @@ static ScreenAction open_group(void *context)
     SettingsScreens *screens = group_owner(row);
     int group = group_of(row);
     int first = GROUP_FIRST[group];
-    MenuConfig config = {.title = i18n_text(GROUP_TITLES[group]),
-                         .items = screens->items + first,
-                         .item_count = GROUP_FIRST[group + 1] - first,
-                         .theme = screens->theme,
-                         .detail_below = true};
-    return screen_action_push(menu_screen_init(&screens->group_menu, config));
+    return push_sub_menu(&screens->group_menu, GROUP_TITLES[group], screens->items + first,
+                         GROUP_FIRST[group + 1] - first, screens->theme);
 }
 
 static ScreenAction open_language(void *context)
@@ -1452,7 +1558,7 @@ static void bind_special_rows(SettingsScreens *screens)
         opening(STR_CUSTOM_EQ, menu_open_screen, context->graphic);
     screens->items[SETTINGS_PARAMETRIC_ITEM] =
         opening(STR_PEQ, menu_open_screen, context->parametric);
-    screens->items[SETTINGS_HOME_ITEM] = opening(STR_HOME_SCREEN, NULL, NULL);
+    screens->items[SETTINGS_HOME_ITEM] = opening(STR_HOME_SCREEN, open_home_settings, screens);
     bind_status_bar(screens);
 }
 

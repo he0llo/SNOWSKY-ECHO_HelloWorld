@@ -57,6 +57,7 @@
 #include "settings_store.h"
 #include "standby.h"
 #include "ui/brand_mark.h"
+#include "ui/dynamic_island.h"
 #include "ui/fade.h"
 #include "ui/header.h"
 #include "ui/label.h"
@@ -211,20 +212,22 @@ typedef struct AppState {
     bool listener_bluetooth;
     bool volume_lowered;
     bool startup_pending;
+    bool boot_cover_warmed;
     uint8_t lowered_volume;
     PlayerOutput lowered_output;
+    DynamicIsland island;
     AppScreens screens;
     HalFile extra_font;
 } AppState;
 
 static AppState app;
 
-static const FadeTiming SPLASH_TIMINGS[] = {{.fade_ms = 300, .hold_ms = 200, .rising = true},
+static const FadeTiming SPLASH_TIMINGS[] = {{.fade_ms = 750, .hold_ms = 650, .rising = true},
                                             {.fade_ms = WIRE_BOOT_OPEN_MS, .rising = true}};
 static const uint32_t WORK_CLOCK_MHZ = 200;
 static const uint32_t SCREEN_ON_CLOCK_MHZ = 96;
 static const uint32_t IDLE_CLOCK_MHZ = 24;
-static const FadeTiming GOODBYE_TIMINGS[] = {{.fade_ms = 600, .hold_ms = 400, .rising = false},
+static const FadeTiming GOODBYE_TIMINGS[] = {{.fade_ms = 650, .hold_ms = 350, .rising = false},
                                              {.fade_ms = WIRE_BOOT_CLOSE_MS, .rising = false}};
 static _Alignas(uint32_t) Color strip_pixels[HAL_DISPLAY_WIDTH * BOARD_STRIP_HEIGHT];
 static uint32_t row_hashes[HAL_DISPLAY_LONG_SIDE];
@@ -260,7 +263,8 @@ static Key oriented_key(HalKeyTransition transition)
     if (transition.pressed) {
         const Screen *screen = top_screen();
         Orientation orientation = app.settings.settings.orientation;
-        bool changes_volume = (bool)(!app.display_on | screen->hold_volume_keys);
+        bool changes_volume =
+            !app.island.expanded && (bool)(!app.display_on | screen->hold_volume_keys);
         *swapped = screen->keys != SCREEN_KEYS_TEST &&
                    (changes_volume ? rocker_volume_swapped_in(orientation)
                                    : rocker_swapped_in(orientation));
@@ -497,8 +501,9 @@ static bool apply_action(ScreenAction action, uint32_t now_ms);
 static void use_wanted_clock(void)
 {
     bool standby = app.power.standby_active;
-    bool moving = slide_running() ||
-                  (app.pacer.changed_run == FRAME_PACER_ANIMATION_FRAMES && !fade_running());
+    bool moving = slide_running() || fade_running() || app.prepare_pending ||
+                  !app.listening_loaded || dynamic_island_animating(&app.island, app.now_ms) ||
+                  app.pacer.changed_run == FRAME_PACER_ANIMATION_FRAMES;
     uint32_t lit = moving ? WORK_CLOCK_MHZ : SCREEN_ON_CLOCK_MHZ;
     uint32_t wanted = !standby && app.display_on ? lit : IDLE_CLOCK_MHZ;
     if (hal_system_clock_mhz() != wanted && (standby || hal_audio_status().idle)) {
@@ -526,6 +531,9 @@ static void set_display(bool on)
             hal_system_set_clock_mhz(WORK_CLOCK_MHZ);
         }
     } else {
+        if (app.island.expanded) {
+            dynamic_island_reset(&app.island);
+        }
         hal_display_set_power(false);
     }
     use_wanted_clock();
@@ -689,6 +697,7 @@ static void start_charging(void)
     player_release_output(&app.player);
     bluetooth_link_sleep(&app.bluetooth);
     app.goodbye_text = STR_GOODBYE;
+    dynamic_island_reset(&app.island);
     app.charging = true;
     app.charge_battery = hal_power_battery();
     light_charge_screen();
@@ -789,21 +798,34 @@ static void start_fade(Fade *fade, const FadeTiming *timings, bool wire)
 static void shut_down(StringId text)
 {
     app.goodbye_text = text;
+    dynamic_island_reset(&app.island);
     save_session();
     if (!app.display_on) {
         finish_shut_down();
         return;
     }
-    ScreenModule module = screen_modules_of(&app.screens, top_screen());
-    bool shared = module == SCREEN_MODULE_NONE || module == SCREEN_MODULE_PLAYING ||
-                  module == SCREEN_MODULE_STAGE;
-    start_fade(&app.goodbye, GOODBYE_TIMINGS, text == STR_GOODBYE && shared);
+    start_fade(&app.goodbye, GOODBYE_TIMINGS, text == STR_GOODBYE);
     app.saying_goodbye = true;
+}
+
+static bool splash_active(void)
+{
+    if (!app.splash.active) {
+        return false;
+    }
+    if (!fade_finished(&app.splash, app.now_ms)) {
+        return true;
+    }
+    if (!app.charging && (app.prepare_pending || !app.listening_loaded)) {
+        return true;
+    }
+    app.splash.active = false;
+    return false;
 }
 
 static bool fade_running(void)
 {
-    return app.saying_goodbye || !fade_finished(&app.splash, app.now_ms);
+    return app.saying_goodbye || splash_active();
 }
 
 static void drain_key_events(void)
@@ -853,7 +875,7 @@ static bool opens_now_playing(KeyEvent event)
     return event.key == KEY_MENU && event.gesture == KEY_GESTURE_PRESS &&
            player_status(&app.player).has_track &&
            top_screen() != &app.screens.now_playing.screen &&
-           top_screen()->keys == SCREEN_KEYS_SHARED;
+           !top_screen()->full_screen && top_screen()->keys == SCREEN_KEYS_SHARED;
 }
 
 static ScreenAction now_playing_action(void)
@@ -904,6 +926,12 @@ static bool modules_agree(const Screen *first, const Screen *second)
 {
     ScreenModule one = screen_modules_of(&app.screens, first);
     ScreenModule other = screen_modules_of(&app.screens, second);
+    ScreenModule paired = first == &app.screens.home.screen    ? other
+                          : second == &app.screens.home.screen ? one
+                                                               : SCREEN_MODULE_NONE;
+    if (paired == SCREEN_MODULE_SETTINGS || paired == SCREEN_MODULE_EQUALIZER) {
+        return false;
+    }
     return one == SCREEN_MODULE_NONE || other == SCREEN_MODULE_NONE || one == other;
 }
 
@@ -937,6 +965,7 @@ static void explain_missing_screen(uint32_t now_ms)
 
 static void go_home(uint32_t now_ms)
 {
+    dynamic_island_reset(&app.island);
     cancel_edits();
     apply_action(screen_action_pop_to_root(), now_ms);
     screen_changed();
@@ -1023,15 +1052,106 @@ static bool apply_action(ScreenAction action, uint32_t now_ms)
     return false;
 }
 
+static bool home_card_is(HomeCardMode mode)
+{
+    return top_screen() == &app.screens.home.screen &&
+           app.settings.settings.home_card_mode == mode;
+}
+
+static bool island_allowed(const Screen *screen)
+{
+    return !app.charging && !fade_running() && !screen->full_screen &&
+           screen != &app.screens.now_playing.screen && screen->keys != SCREEN_KEYS_TEST;
+}
+
+static void update_island_metadata(PlayerStatus status)
+{
+    if (!status.has_track) {
+        app.island.meta_valid = false;
+        return;
+    }
+    if (app.island.meta_valid && app.island.cached_track == status.track) {
+        return;
+    }
+    app.island.meta_valid = true;
+    app.island.cached_track = status.track;
+    app.island.cached_album = 0;
+    app.island.title[0] = '\0';
+    app.island.artist[0] = '\0';
+    LibraryTrack track;
+    LibraryGroup artist;
+    const Library *library = &app.library.library;
+    if (library_read_track(library, status.track, &track)) {
+        app.island.cached_album = track.album;
+        library_read_string(library, track.title, app.island.title, sizeof app.island.title);
+        if (library_read_group(library, LIBRARY_ARTISTS, track.artist, &artist)) {
+            library_read_string(library, artist.name, app.island.artist, sizeof app.island.artist);
+        }
+        if (!home_card_is(HOME_CARD_IMAGE)) {
+            app.screens.home_art.pic_loaded = false;
+            (void)cover_cache_load_full(&app.covers, track.album);
+        }
+    }
+}
+
+static void sync_dynamic_island(uint32_t now_ms)
+{
+    if (!island_allowed(top_screen())) {
+        dynamic_island_reset(&app.island);
+        return;
+    }
+    PlayerStatus status = player_status(&app.player);
+    bool playing = status.state == PLAYER_PLAYING;
+    dynamic_island_sync(&app.island, status.has_track, playing, now_ms);
+    dynamic_island_settle(&app.island, playing, now_ms);
+    if (app.island.visible) {
+        update_island_metadata(status);
+    }
+}
+
+static bool handle_island_key(KeyEvent event, uint32_t now_ms)
+{
+    if (!app.island.expanded) {
+        return false;
+    }
+    if (event.gesture != KEY_GESTURE_PRESS) {
+        return true;
+    }
+    if (event.key == KEY_PLAY || event.key == KEY_VOLUME_UP || event.key == KEY_VOLUME_DOWN) {
+        NowPlayingCommand cmd = event.key == KEY_PLAY        ? NOW_PLAYING_TOGGLE_PAUSE
+                                : event.key == KEY_VOLUME_UP ? NOW_PLAYING_NEXT
+                                                             : NOW_PLAYING_PREVIOUS;
+        DynamicIslandFeedback fb = event.key == KEY_PLAY        ? DYNAMIC_ISLAND_FEEDBACK_TOGGLE
+                                   : event.key == KEY_VOLUME_UP ? DYNAMIC_ISLAND_FEEDBACK_NEXT
+                                                                : DYNAMIC_ISLAND_FEEDBACK_PREVIOUS;
+        run_player_command(cmd);
+        dynamic_island_feedback(&app.island, fb, now_ms);
+    } else if (event.key == KEY_MENU) {
+        dynamic_island_reset(&app.island);
+        if (apply_action(now_playing_action(), now_ms)) {
+            screen_changed();
+        }
+    } else if (event.key == KEY_BACK) {
+        dynamic_island_close(&app.island, now_ms);
+    }
+    return true;
+}
+
 static void dispatch_to_screen(KeyEvent event, uint32_t now_ms)
 {
     if (!top_owned(now_ms)) {
         return;
     }
+    if (handle_island_key(event, now_ms)) {
+        return;
+    }
+    if (opens_now_playing(event)) {
+        update_island_metadata(player_status(&app.player));
+        dynamic_island_open(&app.island, now_ms);
+        return;
+    }
     Screen *screen = top_screen();
-    ScreenAction action = opens_now_playing(event)
-                              ? now_playing_action()
-                              : screen->handle_key(screen->context, event, now_ms);
+    ScreenAction action = screen->handle_key(screen->context, event, now_ms);
     if (apply_action(action, now_ms)) {
         screen_changed();
     }
@@ -1210,6 +1330,8 @@ static void dispatch_key_events(uint32_t now_ms)
         } else if (event.key == KEY_BACK && event.gesture == KEY_GESTURE_LONG_PRESS) {
             wake_navigation();
             go_home(now_ms);
+        } else if (app.island.expanded && !outcome.consumed) {
+            dispatch_to_screen(event, now_ms);
         } else if (!event.chord &&
                    (configured_menu_hold(event) || mapped_playback(event, now_ms))) {
             continue;
@@ -1398,7 +1520,7 @@ static bool draw_running_fade(Canvas *canvas)
         draw_fade(canvas, &app.goodbye, i18n_text(app.goodbye_text), false);
         return true;
     }
-    if (!fade_finished(&app.splash, app.now_ms)) {
+    if (splash_active()) {
         draw_fade(canvas, &app.splash, board_splash_text(board_theme()), true);
         return true;
     }
@@ -1455,7 +1577,8 @@ static StatusBarState shown_status_bar(const AppState *state, const Screen *scre
                               ? titled->header_title_width
                               : text_width(board_theme()->fonts.header, title);
     }
-    if (screen == &app.screens.now_playing.screen) {
+    if (screen == &app.screens.now_playing.screen ||
+        (state->island.visible && !theme_is_portrait(board_theme()))) {
         bar.playback = STATUS_PLAYBACK_NONE;
     }
     bar.hides_charging = screen->hides_charging;
@@ -1482,6 +1605,27 @@ static void publish_header_room(uint32_t now_ms)
         (HeaderRoom){(int16_t)area.x, (int16_t)(area.x + area.width), (int16_t)shift};
 }
 
+static void draw_dynamic_island(const AppState *state, Canvas *canvas, const Screen *screen)
+{
+    if (!state->island.visible || !island_allowed(screen)) {
+        return;
+    }
+    PlayerStatus status = player_status(&state->player);
+    Image cover;
+    bool has_cover =
+        cover_cache_full(&state->covers, state->island.cached_album, &cover) == COVER_LOADED;
+    DynamicIslandView view = {
+        .title = state->island.title,
+        .artist = state->island.artist,
+        .cover = has_cover ? &cover : NULL,
+        .position_ms = status.position_ms,
+        .duration_ms = status.duration_ms,
+        .now_ms = state->now_ms,
+        .playing = status.state == PLAYER_PLAYING,
+    };
+    dynamic_island_draw(&state->island, canvas, board_theme(), &view);
+}
+
 static void draw_frame(void *context, Canvas *canvas)
 {
     const AppState *state = context;
@@ -1497,6 +1641,7 @@ static void draw_frame(void *context, Canvas *canvas)
     if (!screen->full_screen && canvas->clip.y < board_theme()->metrics.header_height) {
         status_bar_draw(canvas, board_theme(), shown_status_bar(state, screen));
     }
+    draw_dynamic_island(state, canvas, screen);
     toast_draw_at(&state->toast, canvas, board_theme(), hal_clock_milliseconds());
 #ifdef ECHO_DEBUG_LOOP
     if (state->options.show_frame_time) {
@@ -1918,6 +2063,8 @@ CORE_COLD static void start_app(bool power_on)
     app.now_ms = now_ms;
     app.prepare_pending = true;
     app.startup_pending = power_on;
+    app.boot_cover_warmed = false;
+    app.island = (DynamicIsland){0};
     app.prepare_index = 0;
     app.prepare_report = (CardFilesReport){0};
     app.theme = BOARD_THEME;
@@ -2075,7 +2222,7 @@ CORE_COLD static RescanOutcome run_covers_pass(uint32_t first_album,
     return outcome;
 }
 
-static void continue_covers(uint32_t now_ms)
+__attribute__((noinline)) static void continue_covers(uint32_t now_ms)
 {
     bool idle = deadline_elapsed(now_ms, app.power.last_activity_ms, COVERS_IDLE_MS);
     bool rested = !app.player.loaded ||
@@ -2435,7 +2582,7 @@ static void run_debug_script(uint32_t now_ms)
         &DEBUG_APP_HOOKS);
 }
 
-static void follow_destination(Screen **pending, uint32_t now_ms)
+__attribute__((noinline)) static void follow_destination(Screen **pending, uint32_t now_ms)
 {
     Screen *destination = *pending;
     if (destination != NULL) {
@@ -2477,31 +2624,31 @@ static uint32_t view_stamp(uint32_t *position)
     const NowPlayingScreen *now_playing = &app.screens.now_playing;
     uint32_t since = app.now_ms - now_playing->feedback_started_ms;
     const uint32_t values[] = {
-        (uint32_t)status.state,
-        status.has_track,
-        status.track,
+        (uint32_t)status.state | (uint32_t)status.has_track << 4 | (uint32_t)status.shuffle << 8 |
+            (uint32_t)status.repeat << 12 | (uint32_t)status.ab_repeat << 16 |
+            (uint32_t)status.volume << 20,
+        (uint32_t)status.track | (uint32_t)bluetooth_of(&app.bluetooth) << 16,
         status.duration_ms,
-        status.volume,
-        (uint32_t)status.shuffle,
-        (uint32_t)status.repeat,
-        status.ab_repeat,
         status.place.number,
         status.place.total,
-        app.settings.settings.status_items | (uint32_t)app.settings.settings.battery_percent << 8,
-        battery.known,
+        app.settings.settings.status_items | (uint32_t)app.settings.settings.battery_percent << 8 |
+            (uint32_t)battery.known << 16 | (uint32_t)battery.charging << 17 |
+            (uint32_t)battery.charge_disabled << 18 | (uint32_t)battery.usb_power << 19 |
+            (uint32_t)app.lock.locked << 20 | (uint32_t)app.toast.visible << 21,
         battery.percent | (uint32_t)app.settings.battery.shown_minutes << 8 |
             (uint32_t)app.settings.battery.shown_hours << 24,
-        battery.charging,
-        battery.charge_disabled,
-        battery.usb_power,
-        (uint32_t)bluetooth_of(&app.bluetooth),
-        app.lock.locked,
-        app.toast.visible,
         app.toast.until_ms,
         (uint32_t)now_playing->feedback << 3 | (uint32_t)(since < NOW_PLAYING_BADGE_MS) << 2 |
             (uint32_t)(since < NOW_PLAYING_VOLUME_FEEDBACK_MS) << 1 |
             (!deadline_elapsed(app.now_ms, now_playing->repeat_feedback_ms, NOW_PLAYING_BADGE_MS)),
+        (uint32_t)app.island.visible | (uint32_t)app.island.expanded << 1 |
+            (uint32_t)app.island.morphing << 2 | (uint32_t)app.island.feedback << 3 |
+            (app.island.visible && status.state == PLAYER_PLAYING
+                 ? ((app.now_ms / DYNAMIC_ISLAND_PULSE_MS) & 3u) << 6
+                 : 0u) |
+            (app.island.expanded ? (status.position_ms / VIEW_STAMP_POSITION_MS) << 8 : 0u),
         wall.known ? wall.local_s / VIEW_STAMP_MINUTE_S : 0,
+        home_card_is(HOME_CARD_SPECTRUM) ? app.now_ms / 60u : 0u,
     };
     *position = status.position_ms / VIEW_STAMP_POSITION_MS;
     return hash_update(HASH_START, values, sizeof values);
@@ -2543,6 +2690,9 @@ CORE_SEAM void app_step(void)
     }
     if (app.startup_pending) {
         app.startup_pending = false;
+        if (app.splash.active) {
+            app.splash.start_ms = hal_clock_milliseconds();
+        }
         if (!app.charging) {
             bluetooth_link_resume(&app.bluetooth, &app.toast, hal_clock_milliseconds());
         }
@@ -2554,6 +2704,10 @@ CORE_SEAM void app_step(void)
         if (!app.listening_loaded && !app.prepare_pending) {
             listening_store_load(&app.listening, &app.library.library);
             app.listening_loaded = true;
+        }
+        if (!app.boot_cover_warmed && app.listening_loaded && !app.charging) {
+            app.boot_cover_warmed = true;
+            update_island_metadata(player_status(&app.player));
         }
         if (app.music_check_requested || app.rescan_manual) {
             app.music_check_requested = false;
@@ -2688,6 +2842,7 @@ CORE_SEAM void app_step(void)
         follow_destination(&app.screens.now_playing.destination, now_ms);
     }
     follow_destination(&app.screens.shortcut_destination, now_ms);
+    sync_dynamic_island(now_ms);
     compose_toast(now_ms);
     render_when_due(now_ms, started_us);
     wire_motion_end(&app.motion, &app.notice);
@@ -2730,6 +2885,10 @@ static uint8_t bands_for(bool stepped, bool timed)
 
 static bool playback_view_rests(void)
 {
+    if (app.island.expanded || dynamic_island_animating(&app.island, app.now_ms) ||
+        home_card_is(HOME_CARD_SPECTRUM)) {
+        return false;
+    }
     const Screen *screen = top_screen();
     const AppScreens *screens = &app.screens;
     const SettingsScreens *settings = &screens->modules.settings.settings;
@@ -2751,7 +2910,8 @@ static void render_when_due(uint32_t now_ms, uint32_t started_us)
     }
     ViewChange change = view_changed(now_ms);
     bool stepped = marquee_step_reached(now_ms);
-    bool urgent = app.render_urgent || app.light_after_frame || fade_running() || slide_running();
+    bool urgent = app.render_urgent || app.light_after_frame || fade_running() || slide_running() ||
+                  dynamic_island_animating(&app.island, now_ms);
     bool quiet = !app.render_wanted && !urgent && app.pacer.fast_frames == 0;
     uint8_t mask = quiet && change != VIEW_FULL ? bands_for(stepped, change == VIEW_TIME) : 0;
     app.render_wanted |= change != VIEW_STILL || stepped;
@@ -2787,13 +2947,24 @@ bool app_charging(void)
     return app.charging;
 }
 
+bool app_power_on_press(void)
+{
+    return (app.settings.settings.power_on_flags & 0x10u) != 0;
+}
+
+void app_enter_charging(void)
+{
+    start_charging();
+}
+
 uint32_t app_pass_interval_ms(void)
 {
     if (app.power.standby_active) {
         return 20;
     }
-    bool visual = app.display_on && (app.pacer.fast_frames > 0 || app.render_urgent ||
-                                     app.render_wanted || app.charging);
+    bool visual = app.display_on &&
+                  (app.pacer.fast_frames > 0 || app.render_urgent || app.render_wanted ||
+                   app.charging || dynamic_island_animating(&app.island, app.now_ms));
     bool busy = visual || fade_running() || slide_running() || app.prepare_pending ||
                 app.rescan_flags != 0 || app.music_check_requested || app.rescan_manual;
     if (busy) {

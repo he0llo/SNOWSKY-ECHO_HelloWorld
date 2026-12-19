@@ -1,6 +1,9 @@
-set(ECHO_SCREEN_MODULES views settings library listening dsp ogg process extension playing effects source dsd equalizer ape_wma trial stage format reserve)
+set(ECHO_SCREEN_MODULES views settings library listening dsp ogg process extension playing effects source dsd equalizer ape_wma trial stage format reserve gallery)
 set(ECHO_SCREEN_MODULE_SHARED_SOURCES
     src/codec/flac.c src/codec/flac_bits.c platform/device/logic/dac_eq.c
+    src/image/cover_grid.c src/image/cover_image.c src/image/image_arena.c
+    src/image/image_reader.c src/image/inflate.c src/image/jpeg.c
+    src/image/jpeg_blocks.c src/image/jpeg_entropy.c src/image/png.c
 )
 set(ECHO_SCREEN_MODULE_SOURCES_process
     src/core/parametric.c
@@ -105,6 +108,7 @@ set(ECHO_SCREEN_MODULE_SOURCES_extension
     src/gfx/wireframe.c
     src/ui/wire_figure.c
     src/ui/wire_motion.c
+    src/ui/dynamic_island.c
 )
 set(ECHO_SCREEN_MODULE_SOURCES_playing
     src/app/screens/now_playing_screen.c
@@ -239,7 +243,7 @@ set(ECHO_SCREEN_MODULE_UI_SOURCES src/app/home_art.c src/app/home_art_backdrop.c
     src/app/language_module.c src/app/battery_follow.c src/core/battery_estimate.c)
 list(APPEND ECHO_SCREEN_MODULE_SOURCES_playing ${ECHO_SCREEN_MODULE_UI_SOURCES})
 list(APPEND ECHO_SCREEN_MODULE_SOURCES_stage ${ECHO_SCREEN_MODULE_UI_SOURCES})
-set(ECHO_SCREEN_MODULE_FAST_SOURCES src/gfx/image_quad.c platform/device/logic/equalizer.c)
+set(ECHO_SCREEN_MODULE_FAST_SOURCES src/gfx/image_quad.c platform/device/logic/equalizer.c src/image/inflate.c)
 set(ECHO_SCREEN_MODULE_SOURCES_settings
     platform/device/board/storage_list.c
     platform/device/logic/fat_list.c
@@ -417,4 +421,21 @@ set(ECHO_SCREEN_MODULE_SOURCES_reserve
     platform/device/logic/fat_reserve.c
     platform/device/logic/fat_create.c
     platform/device/logic/exfat_create.c
+)
+set(ECHO_SCREEN_MODULE_SOURCES_gallery
+    src/app/modules/gallery_module.c
+    src/app/screens/gallery_screen.c
+    platform/device/board/storage_list.c
+    platform/device/logic/fat_list.c
+    platform/device/logic/exfat_list.c
+    platform/device/logic/fat_utf8.c
+    src/image/cover_grid.c
+    src/image/cover_image.c
+    src/image/image_arena.c
+    src/image/image_reader.c
+    src/image/inflate.c
+    src/image/jpeg.c
+    src/image/jpeg_blocks.c
+    src/image/jpeg_entropy.c
+    src/image/png.c
 )

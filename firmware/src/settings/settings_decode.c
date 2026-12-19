@@ -203,6 +203,13 @@ static void read_second(const uint8_t *second, Settings *settings)
     settings->long_press_action = second[LONG_PRESS_BYTE] & LONG_PRESS_MASK;
     settings->bluetooth_volume = pick_range(second[BLUETOOTH_VOLUME_BYTE], 0, SETTINGS_VOLUME_MAX,
                                             settings->bluetooth_volume);
+    settings->home_card_mode = pick_bounded(second[HOME_CARD_BYTE] & HOME_CARD_MASK,
+                                            HOME_CARD_MODE_COUNT, settings->home_card_mode);
+    if ((second[HOME_CARD_BYTE] & MORE_HIDDEN_SAVED_BIT) != 0) {
+        uint16_t mask = (uint16_t)(second[MORE_HIDDEN_BYTE] |
+                                   (uint16_t)((uint16_t)second[MORE_HIDDEN_BYTE + 1] << 8));
+        settings->more_hidden = (uint16_t)(mask & ((1u << SETTINGS_MORE_ITEM_COUNT) - 1u));
+    }
 }
 
 static bool decode_current(const uint8_t *bytes, uint32_t length, Settings *settings);

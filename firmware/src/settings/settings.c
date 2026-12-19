@@ -53,6 +53,8 @@ Settings settings_defaults(void)
         .playback_speed = SETTINGS_SPEED_NORMAL,
         .home_order = {0, 6, 5, 7, 8, 9, 1, 2, 3, 4},
         .home_hidden = (1u << 1) | (1u << 2) | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 9),
+        .home_card_mode = HOME_CARD_SONG,
+        .more_hidden = SETTINGS_MORE_HIDDEN_DEFAULT,
     };
     return settings;
 }
@@ -181,6 +183,10 @@ static void encode_second(const Settings *settings, uint8_t *second)
     second[BLUETOOTH_VOLUME_BYTE] = settings->bluetooth_volume < SETTINGS_VOLUME_MAX
                                         ? settings->bluetooth_volume
                                         : (uint8_t)SETTINGS_VOLUME_MAX;
+    second[HOME_CARD_BYTE] =
+        (uint8_t)((settings->home_card_mode & HOME_CARD_MASK) | MORE_HIDDEN_SAVED_BIT);
+    second[MORE_HIDDEN_BYTE] = (uint8_t)settings->more_hidden;
+    second[MORE_HIDDEN_BYTE + 1] = (uint8_t)(settings->more_hidden >> 8);
 }
 
 static void encode_values(const Settings *settings, uint8_t *bytes)

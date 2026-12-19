@@ -29,6 +29,7 @@
 
 enum {
     PREPARE_NOTICE_CAPACITY = 96,
+    PREPARE_STEP_BUDGET = 3,
     SMALL_FILE_BYTES = 4096,
     COVERS_FILE_BYTES = 80 * 1024 * 1024
 };
@@ -143,8 +144,14 @@ static void show_prepare_progress(size_t index)
 bool card_files_prepare_step(size_t *prepare_index, CardFilesReport *report, bool charging,
                              bool *finished)
 {
+    size_t checked = 0;
     while (*prepare_index < card_files_count()) {
+        if (!charging && checked >= PREPARE_STEP_BUDGET) {
+            *finished = false;
+            return false;
+        }
         size_t index = (*prepare_index)++;
+        checked++;
         if (!card_files_missing(index)) {
             continue;
         }

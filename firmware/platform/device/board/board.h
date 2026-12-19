@@ -132,6 +132,8 @@ void board_main(void);
 bool board_usb_listening(void);
 bool board_usb_core_powered(void);
 void board_power_hold(void);
+void board_power_observe_boot_key(void);
+bool board_power_confirm_boot(bool require_hold, bool charging);
 void board_power_usb_supply_follow(bool cable);
 void board_loader_reboot(void);
 void board_restart(void);

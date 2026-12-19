@@ -9,8 +9,8 @@
 
 enum {
     WIRE_BOOT_ONE = 256,
-    WIRE_BOOT_OPEN_MS = 800,
-    WIRE_BOOT_CLOSE_MS = 500
+    WIRE_BOOT_OPEN_MS = 1600,
+    WIRE_BOOT_CLOSE_MS = 850
 };
 
 typedef struct WireBootFrame {

@@ -138,6 +138,7 @@ static uint32_t next_channel(void)
 
 void board_input_sample(uint32_t now_ms)
 {
+    board_power_observe_boot_key();
     if (!conversion_started) {
         return;
     }

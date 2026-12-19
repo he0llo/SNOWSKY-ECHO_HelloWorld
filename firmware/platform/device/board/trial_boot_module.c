@@ -21,7 +21,7 @@
 #include "trial_record.h"
 #include "usb_session.h"
 
-#define STOCK_LABEL "ECHO"
+#define DISK_LABEL "HELLO WORLD"
 
 enum {
     MESSAGE_CAPACITY = 96,
@@ -252,7 +252,7 @@ static void rename_stock_label(void)
 {
     FatVolume *volume = internal_volume_mount();
     if (volume != NULL && !usb_session_shared()->reconnect.in_session) {
-        fat_fix_label(volume, FIRMWARE_NAME, STOCK_LABEL);
+        fat_fix_label(volume, DISK_LABEL, "*");
     }
 }
 

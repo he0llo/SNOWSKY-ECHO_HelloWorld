@@ -132,6 +132,25 @@ typedef enum TrackTransition {
     TRACK_TRANSITION_CROSSFADE
 } TrackTransition;
 
+typedef enum HomeCardMode {
+    HOME_CARD_SONG,
+    HOME_CARD_IMAGE,
+    HOME_CARD_SPECTRUM
+} HomeCardMode;
+
+typedef enum MoreMenuItem {
+    MORE_ITEM_NOW_PLAYING,
+    MORE_ITEM_UP_NEXT,
+    MORE_ITEM_MIXTAPES,
+    MORE_ITEM_LISTENING_STATS,
+    MORE_ITEM_USB_MODE,
+    MORE_ITEM_CLOCK,
+    MORE_ITEM_IMAGE_VIEWER,
+    MORE_ITEM_AUDIOBOOKS,
+    MORE_ITEM_PODCASTS,
+    SETTINGS_MORE_ITEM_COUNT
+} MoreMenuItem;
+
 enum {
     NOW_PLAYING_STYLE_COUNT = NOW_PLAYING_EDGE_TO_EDGE + 1,
     GAIN_LEVEL_COUNT = GAIN_MEDIUM + 1,
@@ -149,6 +168,8 @@ enum {
     TEXT_SIZE_COUNT = TEXT_SIZE_LARGE + 1,
     ORIENTATION_COUNT = ORIENTATION_PORTRAIT_FLIPPED + 1,
     TRACK_TRANSITION_COUNT = TRACK_TRANSITION_CROSSFADE + 1,
+    HOME_CARD_MODE_COUNT = HOME_CARD_SPECTRUM + 1,
+    SETTINGS_MORE_HIDDEN_DEFAULT = 1u << MORE_ITEM_MIXTAPES,
     SETTINGS_EQUALIZER_BANDS = 10,
     SETTINGS_EQUALIZER_GAIN_MAX = 20,
     SETTINGS_UNITY_PRE_GAIN = 32768,
@@ -239,6 +260,8 @@ typedef struct Settings {
     uint8_t playback_speed;
     uint8_t style_flags;
     bool headset_hold_volume;
+    uint8_t home_card_mode;
+    uint16_t more_hidden;
 } Settings;
 
 typedef struct SettingsEqualizerCurve {

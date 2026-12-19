@@ -763,6 +763,10 @@ foreach(module IN LISTS ECHO_SCREEN_MODULES)
     if(ECHO_MODULE_LINKER_SCRIPT STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/overlay/screen_module.ld"
        AND NOT module STREQUAL "trial")
         foreach(source IN LISTS ECHO_SCREEN_MODULE_UI_SOURCES)
+            if(source STREQUAL "src/app/home_art.c"
+               AND (module STREQUAL "settings" OR module STREQUAL "equalizer"))
+                continue()
+            endif()
             list(APPEND module_sources ${PROJECT_SOURCE_DIR}/${source})
         endforeach()
         list(REMOVE_DUPLICATES module_sources)

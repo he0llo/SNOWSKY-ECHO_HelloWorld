@@ -9,19 +9,25 @@
 #include "modules/modules.h"
 
 typedef struct ModuleSpan {
-    uint32_t offset;
-    uint32_t size;
+    uint16_t offset;
+    uint16_t size;
 } ModuleSpan;
 
+_Static_assert(sizeof(AppScreens) <= UINT16_MAX, "AppScreens offsets fit in uint16_t");
+
 static const ModuleSpan SPANS[SCREEN_MODULE_COUNT] = {
-    [SCREEN_MODULE_EQUALIZER] = {offsetof(AppScreens, modules.equalizer), sizeof(EqualizerUi)},
-    [SCREEN_MODULE_LIBRARY] = {offsetof(AppScreens, modules.library), sizeof(LibraryModuleScreens)},
-    [SCREEN_MODULE_LISTENING] = {offsetof(AppScreens, modules.listening),
-                                 sizeof(ProfileModuleScreens)},
-    [SCREEN_MODULE_VIEWS] = {offsetof(AppScreens, modules.views), sizeof(ViewsModuleScreens)},
-    [SCREEN_MODULE_PLAYING] = {offsetof(AppScreens, modules.playing), sizeof(PlayingModuleScreens)},
-    [SCREEN_MODULE_SETTINGS] = {offsetof(AppScreens, modules.settings),
-                                sizeof(SettingsModuleScreens)},
+    [SCREEN_MODULE_EQUALIZER] = {(uint16_t)offsetof(AppScreens, modules.equalizer),
+                                 (uint16_t)sizeof(EqualizerUi)},
+    [SCREEN_MODULE_LIBRARY] = {(uint16_t)offsetof(AppScreens, modules.library),
+                               (uint16_t)sizeof(LibraryModuleScreens)},
+    [SCREEN_MODULE_LISTENING] = {(uint16_t)offsetof(AppScreens, modules.listening),
+                                 (uint16_t)sizeof(ProfileModuleScreens)},
+    [SCREEN_MODULE_VIEWS] = {(uint16_t)offsetof(AppScreens, modules.views),
+                             (uint16_t)sizeof(ViewsModuleScreens)},
+    [SCREEN_MODULE_PLAYING] = {(uint16_t)offsetof(AppScreens, modules.playing),
+                               (uint16_t)sizeof(PlayingModuleScreens)},
+    [SCREEN_MODULE_SETTINGS] = {(uint16_t)offsetof(AppScreens, modules.settings),
+                                (uint16_t)sizeof(SettingsModuleScreens)},
 };
 
 ScreenModule screen_modules_playing(const AppScreens *screens)
@@ -41,6 +47,9 @@ ScreenModule screen_modules_of(const AppScreens *screens, const Screen *screen)
     }
     if (at - offsetof(AppScreens, modules.format) < sizeof(FormatModuleScreens)) {
         return SCREEN_MODULE_FORMAT;
+    }
+    if (at - offsetof(AppScreens, modules.gallery) < sizeof(GalleryModuleScreens)) {
+        return SCREEN_MODULE_GALLERY;
     }
     for (int module = SCREEN_MODULE_NONE + 1; module < SCREEN_MODULE_COUNT; module++) {
         if (at - SPANS[module].offset < SPANS[module].size) {
@@ -138,7 +147,9 @@ const ScreenModuleEntry *screen_modules_use(AppScreens *screens, ScreenModule mo
     if (entry->reload != NULL) {
         entry->reload(screens);
     }
-    screens->home_art.module = (uint8_t)module;
+    if (entry->art_draw != NULL) {
+        screens->home_art.module = (uint8_t)module;
+    }
     screens->home_art.unavailable = false;
     screens->home.config.panel.update = entry->art_update;
     screens->home.config.panel.draw = entry->art_draw;

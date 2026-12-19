@@ -59,6 +59,9 @@ static bool label_matches(const uint8_t *entry, const char *name, bool exfat)
 
 static bool label_wanted(const uint8_t *label, const LabelRequest *request, bool exfat)
 {
+    if (request->legacy != NULL && request->legacy[0] == '*') {
+        return true;
+    }
     return label_matches(label, request->target, exfat) ||
            (request->legacy != NULL && label_matches(label, request->legacy, exfat));
 }
@@ -170,15 +173,41 @@ static unsigned boot_label_offset(FatType type)
     return type == FAT_TYPE_32 ? FAT32_BOOT_LABEL : FAT16_BOOT_LABEL;
 }
 
+static bool write_new_root_label(FatVolume *volume, FatFile *root, uint32_t index,
+                                 const LabelRequest *request)
+{
+    uint8_t desired[DIRECTORY_ENTRY_SIZE];
+    for (unsigned byte = 0; byte < DIRECTORY_ENTRY_SIZE; byte++) {
+        desired[byte] = 0;
+    }
+    label_bytes(desired, request->target, false);
+    desired[ATTRIBUTE_OFFSET] = ATTRIBUTE_VOLUME;
+    uint32_t lba;
+    return fat_file_sector(volume, root, index / ENTRIES_PER_SECTOR, &lba) &&
+           fat_update_bytes(volume, lba, index % ENTRIES_PER_SECTOR * DIRECTORY_ENTRY_SIZE,
+                            desired, DIRECTORY_ENTRY_SIZE);
+}
+
 bool fat_fix_label(FatVolume *volume, const char *target, const char *legacy)
 {
     bool exfat = volume->type == FAT_TYPE_EXFAT;
+    bool force = legacy != NULL && legacy[0] == '*';
     LabelRequest request = {target, legacy, exfat, boot_label_offset(volume->type)};
     FatFile root = fat_root_directory(volume);
+    uint32_t deleted = LABEL_ROOT_LIMIT;
     for (uint32_t index = 0; index < LABEL_ROOT_LIMIT; index++) {
         const uint8_t *entry = fat_read_entry(volume, &root, index);
         if (entry == NULL || entry[0] == 0) {
+            if (force && !exfat && entry != NULL) {
+                uint32_t slot = deleted < LABEL_ROOT_LIMIT ? deleted : index;
+                if (!write_new_root_label(volume, &root, slot, &request)) {
+                    return false;
+                }
+            }
             return fix_boot_labels(volume, &request);
+        }
+        if (entry[0] == DELETED_ENTRY && deleted == LABEL_ROOT_LIMIT) {
+            deleted = index;
         }
         if (is_label_entry(entry, exfat)) {
             return !label_wanted(entry, &request, exfat) ||
